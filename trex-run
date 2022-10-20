@@ -23,6 +23,9 @@ import time
 import logging
 import re
 import humanize
+import dataclasses
+import csv
+import tempfile
 from typing import List
 
 import rich
@@ -100,7 +103,7 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
         help="output directory",
         metavar="DIR",
     )
-    g.add_argument("--name", default="benchmark", type=str, help="benchmark name")
+    g.add_argument("--name", default="", type=str, help="benchmark name")
 
     return parser.parse_args(args)
 
@@ -126,7 +129,21 @@ class Group:
         yield from self.renderables
 
 
-def run(options: argparse.Namespace, group: Group) -> None:
+@dataclasses.dataclass
+class Stats:
+    tx_pps: int
+    tx_bps: int
+    rx_pps: int
+    rx_bps: int
+    drops_bps: int
+    drops_pkts: int
+    latency: float
+    cpu_percent: float
+    bw_per_core: int
+
+
+def run(options: argparse.Namespace, group: Group) -> List[Stats]:
+    """Run benchmark."""
     logger.debug(f"connecting to {options.host}...")
     c = api.STLClient(server=options.host)
     c.connect()
@@ -142,13 +159,13 @@ def run(options: argparse.Namespace, group: Group) -> None:
     try:
         # Progress
         progress = Progress(
-            "{task.description}",
+            "[orange3]{task.description}",
             BarColumn(),
             TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
             TimeRemainingColumn(),
         )
-        total_progress = progress.add_task("[green]Warming up", total=100)
-        step_progress = progress.add_task("[green]Current step", total=100)
+        total_progress = progress.add_task("Warming up", total=100)
+        step_progress = progress.add_task("Current step", total=100)
         group.renderables = [
             progress,
             Pretty({}),
@@ -160,7 +177,7 @@ def run(options: argparse.Namespace, group: Group) -> None:
             raise ValueError("incorrect multiplier")
         total = int(mo.group("number"))
         steps = [
-            f"{step*total/options.steps}{mo.group('unit')}"
+            f"{step*total/options.steps:.2f}{mo.group('unit')}"
             for step in range(1, options.steps + 1)
         ]
         logger.debug("steps are %s", steps)
@@ -168,9 +185,7 @@ def run(options: argparse.Namespace, group: Group) -> None:
         # Run benchmark
         current_step = -1
         start = time.monotonic()
-        drops_history = []
-        drop_last = 0
-        drop_first = True
+        stats_history = []
         while True:
             time.sleep(options.resolution)
             delta = time.monotonic() - start
@@ -183,39 +198,62 @@ def run(options: argparse.Namespace, group: Group) -> None:
                 break
             raw_stats = c.get_stats(ports=[options.tx_port, options.rx_port])
             global_stats = raw_stats["global"]
-            cpu = f"{raw_stats['global']['cpu_util']:.1f}[/]%"
-            bw_per_core = humanize.metric(
-                global_stats["bw_per_core"] * 1_000_000_000, "[/]bps"
+            stats = Stats(
+                cpu_percent=raw_stats["global"]["cpu_util"],
+                bw_per_core=int(global_stats["bw_per_core"] * 1_000_000_000),
+                tx_pps=global_stats["tx_pps"],
+                rx_pps=global_stats["rx_pps"],
+                tx_bps=global_stats["tx_bps"],
+                rx_bps=global_stats["rx_bps"],
+                latency=raw_stats["latency"][0]["latency"]["average"] / 1_000_000,
+                drops_bps=global_stats["rx_drop_bps"],
+                drops_pkts=raw_stats["latency"][0]["err_cntrs"]["dropped"],
             )
-            tx_pps = humanize.metric(global_stats["tx_pps"], "[/]pps")
-            tx_bps = humanize.metric(global_stats["tx_bps"], "[/]bps")
-            rx_pps = humanize.metric(global_stats["rx_pps"], "[/]pps")
-            rx_bps = humanize.metric(global_stats["rx_bps"], "[/]bps")
-            latency = humanize.metric(
-                raw_stats["latency"][0]["latency"]["average"] / 1_000_000, "[/]s"
+            stats_history.append(stats)
+            group.renderables[1] = Text.from_markup(
+                (
+                    "[magenta bold]CPU[/]:      "
+                    "[green]{cpu:<16} "
+                    "[green]{bw_per_core:<16} (per core)"
+                    "\n"
+                    "[magenta bold]TX[/]:       "
+                    "[green]{tx_pps:<16} "
+                    "[green]{tx_bps:<16}"
+                    "\n"
+                    "[magenta bold]RX[/]:       "
+                    "[green]{rx_pps:<16} "
+                    "[green]{rx_bps:<16}"
+                    "\n"
+                    "[magenta bold]Latency[/]:  "
+                    "[green]{latency:<16}"
+                    "\n"
+                    "[magenta bold]Drops[/]:    "
+                    "[green]{drops_bps:<16} "
+                    "[green]{drops_pkts:<16} "
+                    "{drops_history}"
+                ).format(
+                    cpu=f"{stats.cpu_percent:.1f}[/]%",
+                    bw_per_core=humanize.metric(stats.bw_per_core, "[/]bps"),
+                    tx_pps=humanize.metric(stats.tx_pps, "[/]pps"),
+                    tx_bps=humanize.metric(stats.tx_bps, "[/]bps"),
+                    rx_pps=humanize.metric(stats.rx_pps, "[/]pps"),
+                    rx_bps=humanize.metric(stats.rx_bps, "[/]bps"),
+                    latency=humanize.metric(stats.latency, "[/]s"),
+                    drops_bps=humanize.metric(stats.drops_bps, "[/]bps"),
+                    drops_pkts=humanize.metric(stats.drops_pkts, "[/]pkts"),
+                    drops_history="".join(
+                        (
+                            "[red]![/]"
+                            if stat2.drops_pkts > stat1.drops_pkts
+                            else "[green].[/]"
+                        )
+                        for stat1, stat2 in zip(
+                            stats_history[-40:], stats_history[-39:]
+                        )
+                    ),
+                )
             )
-            drops_bps = humanize.metric(global_stats["rx_drop_bps"], "[/]bps")
-            dropped = raw_stats["latency"][0]["err_cntrs"]["dropped"]
-            drops_pkts = humanize.intcomma(dropped) + "[/] pkts"
-            drops_history.append("[red]!" if dropped > drop_last else "[green].")
-            if dropped > drop_last and current_step >= 0:
-                if drop_first:
-                    logger.info("first drop")
-                drop_first = False
-            drop_last = dropped
-            stats = Text.from_markup(
-                f"""[magenta bold]CPU[/]:      [green]{cpu:<16} [green]{bw_per_core:<16} (per core)"""
-                "\n"
-                f"""[magenta bold]TX[/]:       [green]{tx_pps:<16} [green]{tx_bps:<16}"""
-                "\n"
-                f"""[magenta bold]RX[/]:       [green]{rx_pps:<16} [green]{rx_bps:<16}"""
-                "\n"
-                f"""[magenta bold]Latency[/]:  [green]{latency:<16}"""
-                "\n"
-                f"""[magenta bold]Drops[/]:    [green]{drops_bps:<16} [green]{drops_pkts:<16}"""
-                f"""[orange3]{"".join(drops_history[-40:])}[/]"""
-            )
-            group.renderables[1] = stats
+
             new_step = int(delta / options.delay) - 1
             if new_step > current_step:
                 current_step = new_step
@@ -230,11 +268,35 @@ def run(options: argparse.Namespace, group: Group) -> None:
                 )
                 progress.update(
                     total_progress,
-                    description=f"[green]{mult} / [cyan]{options.multiplier}",
+                    description=f"{mult} / [cyan]{options.multiplier}",
                 )
     finally:
         logger.info(f"stopping benchmark")
-        c.stop(ports=[options.tx_port, options.rx_port])
+        c.connect()
+        c.reset(ports=[options.tx_port, options.rx_port])
+
+    return stats_history
+
+
+def write_stats(options: argparse.Namespace, stats: List[Stats]) -> None:
+    """Write collected statistics to output file."""
+    os.makedirs(options.output_directory, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=options.output_directory,
+        prefix="bench-",
+        suffix=".csv",
+        delete=False,
+        mode="w",
+    ) as csvfile:
+        writer = csv.writer(csvfile.file)
+        writer.writerow([f.name for f in dataclasses.fields(Stats)])
+        for stat in stats:
+            writer.writerow(dataclasses.astuple(stat))
+        if options.name:
+            os.rename(
+                csvfile.name,
+                f"{os.path.join(options.output_directory, options.name)}.csv",
+            )
 
 
 if __name__ == "__main__":
@@ -253,6 +315,7 @@ if __name__ == "__main__":
 
         # Parse options and execute bench
         try:
-            run(options, group)
+            stats = run(options, group)
+            write_stats(options, stats)
         except KeyboardInterrupt:
             sys.exit(1)
