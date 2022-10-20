@@ -1,0 +1,63 @@
+from trex.stl import api
+
+# IMIX profile - involves 3 streams of UDP packets
+# 1 - 60 bytes
+# 2 - 590 bytes
+# 3 - 1514 bytes
+class STLImix(object):
+    """IMIX profile with 3 streams of UDP packets:
+
+    - 60 bytes
+    - 590 bytes
+    - 1514 bytes
+    """
+
+    def __init__(self):
+        self.ip_range = {
+            "src": {"start": "192.0.2.1", "end": "192.0.2.254"},
+            "dst": {"start": "203.0.113.1", "end": "203.0.113.254"},
+        }
+
+        self.imix_table = [
+            {"size": 60, "pps": 28, "isg": 0},
+            {"size": 590, "pps": 16, "isg": 0.1},
+            {"size": 1514, "pps": 4, "isg": 0.2},
+        ]
+
+    def create_stream(self, size, pps, isg, vm, stl_flow=None):
+        # Create base packet and pad it to size
+        base_pkt = api.Ether() / api.IP() / api.UDP()
+        pad = max(0, size - len(base_pkt)) * "x"
+        pkt = api.STLPktBuilder(pkt=base_pkt / pad, vm=vm)
+        return api.STLStream(
+            isg=isg, packet=pkt, mode=api.STLTXCont(pps=pps), flow_stats=stl_flow
+        )
+
+    def get_streams(self, **kwargs):
+        src = self.ip_range["src"]
+        dst = self.ip_range["dst"]
+
+        # Construct the base packet for the profile
+        vm = api.STLVM()
+        vm.var(
+            name="src", min_value=src["start"], max_value=src["end"], size=4, op="inc"
+        )
+        vm.var(
+            name="dst", min_value=dst["start"], max_value=dst["end"], size=4, op="inc"
+        )
+        vm.write(fv_name="src", pkt_offset="IP.src")
+        vm.write(fv_name="dst", pkt_offset="IP.dst")
+        vm.fix_chksum()
+
+        # Create imix streams
+        return [
+            self.create_stream(x["size"], x["pps"], x["isg"], vm)
+            for x in self.imix_table
+        ] + [
+            # Add one latency stream
+            self.create_stream(64, 100, 0, vm, api.STLFlowLatencyStats(0))
+        ]
+
+
+def register():
+    return STLImix()

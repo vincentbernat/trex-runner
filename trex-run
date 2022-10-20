@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+
+"""Run a benchmark with TRex traffic generator.
+
+The (stateless) profile to run should be provided as first argument
+(as a Python script or a YAML file). The benchmark is executed by
+increasing the scaling gradually until a user-defined limit. This
+method exposes the maximum performance of the DUT while respecting
+some expectations (latency, packet loss, etc). Statistics are
+collected continuously and exported to a CSV file upon completion.
+
+With the ``--name`` flag, you can provide a name to your benchmark.
+All generated files will include this name. Outputs of various
+benchmarks in the same output directory are merged into a single
+graph.
+
+"""
+
+import argparse
+import os
+import sys
+import time
+import logging
+import re
+import humanize
+from typing import List
+
+import rich
+import rich.traceback
+from rich import console, measure
+from rich.live import Live
+from rich.logging import RichHandler
+from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn
+from rich.panel import Panel
+from rich.pretty import Pretty
+from rich.text import Text
+
+from trex.stl import api
+
+logger = logging.getLogger(os.path.splitext(os.path.basename(sys.argv[0]))[0])
+
+
+class CustomFormatter(
+    argparse.RawDescriptionHelpFormatter, argparse.ArgumentDefaultsHelpFormatter
+):
+    pass
+
+
+def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
+    """Parse arguments."""
+    parser = argparse.ArgumentParser(
+        description=sys.modules[__name__].__doc__, formatter_class=CustomFormatter
+    )
+    parser.add_argument(
+        "--debug", "-d", action="store_true", default=False, help="enable debugging"
+    )
+
+    g = parser.add_argument_group("benchmark settings")
+    g.add_argument(
+        "--multiplier",
+        "--mult",
+        default="1000mbps",
+        type=str,
+        help="target multiplier",
+        metavar="N",
+    )
+    g.add_argument(
+        "--steps",
+        default=10,
+        type=int,
+        help="number of steps to target multiplier",
+        metavar="N",
+    )
+    g.add_argument(
+        "--delay",
+        default=10,
+        type=int,
+        help="delay between each steps in seconds",
+        metavar="N",
+    )
+    g.add_argument(
+        "--resolution",
+        default=0.1,
+        type=float,
+        help="resolution of collected statistics in seconds",
+        metavar="N",
+    )
+    g.add_argument("profile", type=str, help="path to profile to execute")
+
+    g = parser.add_argument_group("TRex settings")
+    g.add_argument("--tx-port", default=0, type=int, help="transmit port", metavar="P")
+    g.add_argument("--rx-port", default=1, type=int, help="receive port", metavar="P")
+    g.add_argument("--host", default="127.0.0.1", type=str, help="TRex API server")
+
+    g = parser.add_argument_group("outputs")
+    g.add_argument(
+        "--output-directory",
+        default="output",
+        type=str,
+        help="output directory",
+        metavar="DIR",
+    )
+    g.add_argument("--name", default="benchmark", type=str, help="benchmark name")
+
+    return parser.parse_args(args)
+
+
+class Group:
+    """Group of renderables. Similar to builtin group, but we can alter the group."""
+
+    def __init__(self, *renderables: console.RenderableType, fit: bool = True) -> None:
+        self.renderables = list(renderables)
+        self.fit = fit
+
+    def __rich_measure__(
+        self, console: console.Console, options: console.ConsoleOptions
+    ) -> measure.Measurement:
+        if self.fit:
+            return measure.measure_renderables(console, options, self.renderables)
+        else:
+            return measure.Measurement(options.max_width, options.max_width)
+
+    def __rich_console__(
+        self, console: console.Console, options: console.ConsoleOptions
+    ) -> console.RenderResult:
+        yield from self.renderables
+
+
+def run(options: argparse.Namespace, group: Group) -> None:
+    logger.debug(f"connecting to {options.host}...")
+    c = api.STLClient(server=options.host)
+    c.connect()
+    logger.info(f"connected to {options.host}")
+    logger.debug(f"requesting ports {options.tx_port}, {options.rx_port}...")
+    c.reset(ports=[options.tx_port, options.rx_port])
+    logger.debug(f"loading profile {options.profile}...")
+    profile = api.STLProfile.load(options.profile)
+    streams = profile.get_streams()
+    c.add_streams(streams, ports=[options.tx_port])
+    logger.info(f"starting benchmark")
+    c.start(ports=[options.tx_port])
+    try:
+        # Progress
+        progress = Progress(
+            "{task.description}",
+            BarColumn(),
+            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+            TimeRemainingColumn(),
+        )
+        total_progress = progress.add_task("[green]Warming up", total=100)
+        step_progress = progress.add_task("[green]Current step", total=100)
+        group.renderables = [
+            progress,
+            Pretty({}),
+        ]
+
+        # Build steps from multiplier
+        mo = re.match(r"^(?P<number>\d+)(?P<unit>.*)$", options.multiplier)
+        if not mo:
+            raise ValueError("incorrect multiplier")
+        total = int(mo.group("number"))
+        steps = [
+            f"{step*total/options.steps}{mo.group('unit')}"
+            for step in range(1, options.steps + 1)
+        ]
+        logger.debug("steps are %s", steps)
+
+        # Run benchmark
+        current_step = -1
+        start = time.monotonic()
+        drops_history = []
+        drop_last = 0
+        drop_first = True
+        while True:
+            time.sleep(options.resolution)
+            delta = time.monotonic() - start
+            completed = (delta % options.delay) / options.delay * 100
+            progress.update(step_progress, completed=completed)
+            completed = delta / (options.delay * (options.steps + 1)) * 100
+            progress.update(total_progress, completed=completed)
+            if completed > 100:
+                progress.update(step_progress, visible=False)
+                break
+            raw_stats = c.get_stats(ports=[options.tx_port, options.rx_port])
+            global_stats = raw_stats["global"]
+            cpu = f"{raw_stats['global']['cpu_util']:.1f}[/]%"
+            bw_per_core = humanize.metric(
+                global_stats["bw_per_core"] * 1_000_000_000, "[/]bps"
+            )
+            tx_pps = humanize.metric(global_stats["tx_pps"], "[/]pps")
+            tx_bps = humanize.metric(global_stats["tx_bps"], "[/]bps")
+            rx_pps = humanize.metric(global_stats["rx_pps"], "[/]pps")
+            rx_bps = humanize.metric(global_stats["rx_bps"], "[/]bps")
+            latency = humanize.metric(
+                raw_stats["latency"][0]["latency"]["average"] / 1_000_000, "[/]s"
+            )
+            drops_bps = humanize.metric(global_stats["rx_drop_bps"], "[/]bps")
+            dropped = raw_stats["latency"][0]["err_cntrs"]["dropped"]
+            drops_pkts = humanize.intcomma(dropped) + "[/] pkts"
+            drops_history.append("[red]!" if dropped > drop_last else "[green].")
+            if dropped > drop_last and current_step >= 0:
+                if drop_first:
+                    logger.info("first drop")
+                drop_first = False
+            drop_last = dropped
+            stats = Text.from_markup(
+                f"""[magenta bold]CPU[/]:      [green]{cpu:<16} [green]{bw_per_core:<16} (per core)"""
+                "\n"
+                f"""[magenta bold]TX[/]:       [green]{tx_pps:<16} [green]{tx_bps:<16}"""
+                "\n"
+                f"""[magenta bold]RX[/]:       [green]{rx_pps:<16} [green]{rx_bps:<16}"""
+                "\n"
+                f"""[magenta bold]Latency[/]:  [green]{latency:<16}"""
+                "\n"
+                f"""[magenta bold]Drops[/]:    [green]{drops_bps:<16} [green]{drops_pkts:<16}"""
+                f"""[orange3]{"".join(drops_history[-40:])}[/]"""
+            )
+            group.renderables[1] = stats
+            new_step = int(delta / options.delay) - 1
+            if new_step > current_step:
+                current_step = new_step
+                mult = steps[current_step]
+                logger.info("update multiplier to %s", mult)
+                c.update(ports=[options.tx_port], mult=mult)
+                c.clear_stats(
+                    ports=[options.tx_port, options.rx_port],
+                    clear_latency_stats=True,
+                    clear_global=False,
+                    clear_xstats=False,
+                )
+                progress.update(
+                    total_progress,
+                    description=f"[green]{mult} / [cyan]{options.multiplier}",
+                )
+    finally:
+        logger.info(f"stopping benchmark")
+        c.stop(ports=[options.tx_port, options.rx_port])
+
+
+if __name__ == "__main__":
+    rich.traceback.install(show_locals=True)
+    options = parse_args()
+
+    group = Group()
+    with Live(group, refresh_per_second=4) as live:
+        # Setup logging
+        root = logging.getLogger("")
+        root.setLevel(logging.WARNING)
+        logger.setLevel(options.debug and logging.DEBUG or logging.INFO)
+        ch = RichHandler(console=live.console)
+        ch.setFormatter(logging.Formatter("%(message)s"))
+        root.addHandler(ch)
+
+        # Parse options and execute bench
+        try:
+            run(options, group)
+        except KeyboardInterrupt:
+            sys.exit(1)
