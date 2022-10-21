@@ -131,6 +131,8 @@ class Group:
 
 @dataclasses.dataclass
 class Stats:
+    step: int
+    mult: str
     tx_pps: int
     tx_bps: int
     rx_pps: int
@@ -200,9 +202,10 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                 progress.update(step_progress, visible=False)
                 break
             raw_stats = c.get_stats(ports=[options.tx_port, options.rx_port])
-            raw_stats_history.append(raw_stats)
             global_stats = raw_stats["global"]
             stats = Stats(
+                step=current_step,
+                mult=steps[current_step] if current_step >= 0 else "",
                 cpu_percent=raw_stats["global"]["cpu_util"],
                 bw_per_core=int(global_stats["bw_per_core"] * 1_000_000_000),
                 tx_pps=global_stats["tx_pps"],
@@ -213,7 +216,9 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                 drops_bps=global_stats["rx_drop_bps"],
                 drops_pkts=raw_stats["latency"][0]["err_cntrs"]["dropped"],
             )
-            stats_history.append(stats)
+            if current_step >= 0:
+                stats_history.append(stats)
+                raw_stats_history.append(raw_stats)
             group.renderables[1] = Text.from_markup(
                 (
                     "[magenta bold]CPU[/]:      "
