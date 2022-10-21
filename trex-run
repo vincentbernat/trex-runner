@@ -26,7 +26,8 @@ import humanize
 import dataclasses
 import csv
 import tempfile
-from typing import List
+import json
+from typing import List, Tuple, Any
 
 import rich
 import rich.traceback
@@ -34,7 +35,6 @@ from rich import console, measure
 from rich.live import Live
 from rich.logging import RichHandler
 from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn
-from rich.panel import Panel
 from rich.pretty import Pretty
 from rich.text import Text
 
@@ -142,8 +142,10 @@ class Stats:
     bw_per_core: int
 
 
-def run(options: argparse.Namespace, group: Group) -> List[Stats]:
-    """Run benchmark."""
+def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[Any]]:
+    """Run benchmark.
+
+    Returns both selected stats and raw stats."""
     logger.debug(f"connecting to {options.host}...")
     c = api.STLClient(server=options.host)
     c.connect()
@@ -154,7 +156,7 @@ def run(options: argparse.Namespace, group: Group) -> List[Stats]:
     profile = api.STLProfile.load(options.profile)
     streams = profile.get_streams()
     c.add_streams(streams, ports=[options.tx_port])
-    logger.info(f"starting benchmark")
+    logger.info("starting benchmark")
     c.start(ports=[options.tx_port])
     try:
         # Progress
@@ -186,6 +188,7 @@ def run(options: argparse.Namespace, group: Group) -> List[Stats]:
         current_step = -1
         start = time.monotonic()
         stats_history = []
+        raw_stats_history = []
         while True:
             time.sleep(options.resolution)
             delta = time.monotonic() - start
@@ -197,6 +200,7 @@ def run(options: argparse.Namespace, group: Group) -> List[Stats]:
                 progress.update(step_progress, visible=False)
                 break
             raw_stats = c.get_stats(ports=[options.tx_port, options.rx_port])
+            raw_stats_history.append(raw_stats)
             global_stats = raw_stats["global"]
             stats = Stats(
                 cpu_percent=raw_stats["global"]["cpu_util"],
@@ -271,23 +275,26 @@ def run(options: argparse.Namespace, group: Group) -> List[Stats]:
                     description=f"{mult} / [cyan]{options.multiplier}",
                 )
     finally:
-        logger.info(f"stopping benchmark")
+        logger.info("stopping benchmark")
         c.connect()
         c.reset(ports=[options.tx_port, options.rx_port])
 
-    return stats_history
+    return (stats_history, raw_stats_history)
 
 
-def write_stats(options: argparse.Namespace, stats: List[Stats]) -> None:
+def write_stats(
+    options: argparse.Namespace, stats: List[Stats], raw_stats: List[Any]
+) -> None:
     """Write collected statistics to output file."""
     os.makedirs(options.output_directory, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         dir=options.output_directory,
         prefix="bench-",
-        suffix=".csv",
         delete=False,
         mode="w",
     ) as csvfile:
+        # CSV
+        logger.debug("write statistics to CSV")
         writer = csv.writer(csvfile.file)
         writer.writerow([f.name for f in dataclasses.fields(Stats)])
         for stat in stats:
@@ -297,6 +304,18 @@ def write_stats(options: argparse.Namespace, stats: List[Stats]) -> None:
                 csvfile.name,
                 f"{os.path.join(options.output_directory, options.name)}.csv",
             )
+        else:
+            os.rename(csvfile.name, f"{csvfile.name}.csv")
+
+        # JSON
+        logger.debug("write statistics to JSON")
+        jsonfilename = (
+            f"{os.path.join(options.output_directory, options.name)}.json"
+            if options.name
+            else f"{csvfile.name}.json"
+        )
+        with open(jsonfilename, "w") as jsonfile:
+            json.dump(raw_stats, jsonfile)
 
 
 if __name__ == "__main__":
@@ -315,7 +334,7 @@ if __name__ == "__main__":
 
         # Parse options and execute bench
         try:
-            stats = run(options, group)
-            write_stats(options, stats)
+            stats, raw_stats = run(options, group)
+            write_stats(options, stats, raw_stats)
         except KeyboardInterrupt:
             sys.exit(1)
