@@ -32,6 +32,7 @@ from typing import List, Tuple, Any
 import rich
 import rich.traceback
 from rich import console, measure
+from rich.console import Console
 from rich.live import Live
 from rich.logging import RichHandler
 from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn
@@ -58,7 +59,10 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
         "--debug", "-d", action="store_true", default=False, help="enable debugging"
     )
 
-    g = parser.add_argument_group("benchmark settings")
+    subparsers = parser.add_subparsers(title="commands", dest="command")
+
+    run = subparsers.add_parser("run", help="execute STL benchmark")
+    g = run.add_argument_group("benchmark settings")
     g.add_argument(
         "--multiplier",
         "--mult",
@@ -89,13 +93,11 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
         metavar="N",
     )
     g.add_argument("profile", type=str, help="path to profile to execute")
-
-    g = parser.add_argument_group("TRex settings")
+    g = run.add_argument_group("TRex settings")
     g.add_argument("--tx-port", default=0, type=int, help="transmit port", metavar="P")
     g.add_argument("--rx-port", default=1, type=int, help="receive port", metavar="P")
     g.add_argument("--host", default="127.0.0.1", type=str, help="TRex API server")
-
-    g = parser.add_argument_group("outputs")
+    g = run.add_argument_group("outputs")
     g.add_argument(
         "--output-directory",
         default="output",
@@ -105,7 +107,28 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
     )
     g.add_argument("--name", default="", type=str, help="benchmark name")
 
+    graph = subparsers.add_parser("graph", help="graph results")
+    graph.add_argument(
+        "--input-directory",
+        default="output",
+        type=str,
+        help="input directory",
+        metavar="DIR",
+    )
+
     return parser.parse_args(args)
+
+
+def setup_logging(options: argparse.Namespace, console: Console | None = None) -> None:
+    """Setup logging using the specified console."""
+    root = logging.getLogger("")
+    root.setLevel(logging.WARNING)
+    logger.setLevel(options.debug and logging.DEBUG or logging.INFO)
+    if console is None:
+        console = Console()
+    ch = RichHandler(console=console)
+    ch.setFormatter(logging.Formatter("%(message)s"))
+    root.addHandler(ch)
 
 
 class Group:
@@ -116,7 +139,7 @@ class Group:
         self.fit = fit
 
     def __rich_measure__(
-        self, console: console.Console, options: console.ConsoleOptions
+        self, console: Console, options: console.ConsoleOptions
     ) -> measure.Measurement:
         if self.fit:
             return measure.measure_renderables(console, options, self.renderables)
@@ -124,7 +147,7 @@ class Group:
             return measure.Measurement(options.max_width, options.max_width)
 
     def __rich_console__(
-        self, console: console.Console, options: console.ConsoleOptions
+        self, console: Console, options: console.ConsoleOptions
     ) -> console.RenderResult:
         yield from self.renderables
 
@@ -148,15 +171,15 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
     """Run benchmark.
 
     Returns both selected stats and raw stats."""
+    logger.debug(f"loading profile {options.profile}...")
+    profile = api.STLProfile.load(options.profile)
+    streams = profile.get_streams()
     logger.debug(f"connecting to {options.host}...")
     c = api.STLClient(server=options.host)
     c.connect()
     logger.info(f"connected to {options.host}")
     logger.debug(f"requesting ports {options.tx_port}, {options.rx_port}...")
     c.reset(ports=[options.tx_port, options.rx_port])
-    logger.debug(f"loading profile {options.profile}...")
-    profile = api.STLProfile.load(options.profile)
-    streams = profile.get_streams()
     c.add_streams(streams, ports=[options.tx_port])
     logger.info("starting benchmark")
     c.start(ports=[options.tx_port])
@@ -323,19 +346,11 @@ def write_stats(
             json.dump(raw_stats, jsonfile)
 
 
-if __name__ == "__main__":
-    rich.traceback.install(show_locals=True)
-    options = parse_args()
-
+def do_run(options: argparse.Namespace) -> None:
+    """Run benchmark."""
     group = Group()
     with Live(group, refresh_per_second=4) as live:
-        # Setup logging
-        root = logging.getLogger("")
-        root.setLevel(logging.WARNING)
-        logger.setLevel(options.debug and logging.DEBUG or logging.INFO)
-        ch = RichHandler(console=live.console)
-        ch.setFormatter(logging.Formatter("%(message)s"))
-        root.addHandler(ch)
+        setup_logging(options, console=live.console)
 
         # Parse options and execute bench
         try:
@@ -343,3 +358,17 @@ if __name__ == "__main__":
             write_stats(options, stats, raw_stats)
         except KeyboardInterrupt:
             sys.exit(1)
+
+
+def do_graph(options: argparse.Namespace) -> None:
+    """Graph results."""
+    setup_logging(options)
+    raise NotImplementedError
+
+
+if __name__ == "__main__":
+    rich.traceback.install(show_locals=True)
+    options = parse_args()
+
+    cmd = "do_{}".format(options.command.replace("-", "_"))
+    globals()[cmd](options)
