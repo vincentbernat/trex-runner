@@ -1,9 +1,7 @@
 from trex.stl import api
+from scapy.all import Ether, IP, UDP
 
-# IMIX profile - involves 3 streams of UDP packets
-# 1 - 60 bytes
-# 2 - 590 bytes
-# 3 - 1514 bytes
+
 class STLImix(object):
     """IMIX profile with 3 streams of UDP packets:
 
@@ -12,26 +10,21 @@ class STLImix(object):
     - 1514 bytes
     """
 
-    def __init__(self):
-        self.ip_range = {
-            "src": {"start": "192.0.2.1", "end": "192.0.2.254"},
-            "dst": {"start": "203.0.113.1", "end": "203.0.113.254"},
-        }
+    ip_range = {
+        "src": {"start": "192.0.2.1", "end": "192.0.2.254"},
+        "dst": {"start": "203.0.113.1", "end": "203.0.113.254"},
+    }
+    imix_table = [
+        {"size": 60, "pps": 7, "isg": 0},
+        {"size": 590, "pps": 4, "isg": 0.1},
+        {"size": 1514, "pps": 1, "isg": 0.2},
+    ]
 
-        self.imix_table = [
-            {"size": 60, "pps": 28, "isg": 0},
-            {"size": 590, "pps": 16, "isg": 0.1},
-            {"size": 1514, "pps": 4, "isg": 0.2},
-        ]
-
-    def create_stream(self, size, pps, isg, vm, stl_flow=None):
-        # Create base packet and pad it to size
-        base_pkt = api.Ether() / api.IP() / api.UDP()
+    def create_stream(self, size, pps, isg, vm, dport=53):
+        base_pkt = Ether() / IP() / UDP(sport=45679, dport=dport)
         pad = max(0, size - len(base_pkt)) * "x"
         pkt = api.STLPktBuilder(pkt=base_pkt / pad, vm=vm)
-        return api.STLStream(
-            isg=isg, packet=pkt, mode=api.STLTXCont(pps=pps), flow_stats=stl_flow
-        )
+        return api.STLStream(isg=isg, packet=pkt, mode=api.STLTXCont(pps=pps))
 
     def get_streams(self, **kwargs):
         src = self.ip_range["src"]
@@ -55,7 +48,14 @@ class STLImix(object):
             for x in self.imix_table
         ] + [
             # Add one latency stream
-            self.create_stream(64, 100, 0, vm, api.STLFlowLatencyStats(0))
+            api.STLStream(
+                isg=0,
+                packet=api.STLPktBuilder(
+                    pkt=Ether() / IP() / UDP(sport=1025, dport=9) / ("x" * 100), vm=vm
+                ),
+                mode=api.STLTXCont(pps=100),
+                flow_stats=api.STLFlowLatencyStats(0),
+            )
         ]
 
 
