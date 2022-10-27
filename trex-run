@@ -38,6 +38,7 @@ from rich.logging import RichHandler
 from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn
 from rich.pretty import Pretty
 from rich.text import Text
+from rich.rule import Rule
 
 from trex.stl import api
 
@@ -297,6 +298,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
         total_progress = progress.add_task("Warming up", total=100)
         step_progress = progress.add_task("Current step", total=100)
         group.renderables = [
+            Rule(title=options.name or "benchmark"),
             progress,
             Pretty({}),
         ]
@@ -336,7 +338,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
             if current_step >= 0:
                 stats_history.append(stats)
                 raw_stats_history.append(raw_stats)
-            group.renderables[1] = Text.from_markup(
+            group.renderables[-1] = Text.from_markup(
                 (
                     "[magenta bold]CPU[/]:      "
                     "[green]{cpu:<16} "
