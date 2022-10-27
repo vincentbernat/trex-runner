@@ -12,7 +12,7 @@ collected continuously and exported to a CSV file upon completion.
 With the ``--name`` flag, you can provide a name to your benchmark.
 All generated files will include this name. Outputs of various
 benchmarks in the same output directory are merged into a single
-graph.
+plot.
 
 """
 
@@ -94,8 +94,20 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
     )
     g.add_argument("profile", type=str, help="path to profile to execute")
     g = run.add_argument_group("TRex settings")
-    g.add_argument("--tx-port", default=0, type=int, help="transmit port", metavar="P")
-    g.add_argument("--rx-port", default=1, type=int, help="receive port", metavar="P")
+    g.add_argument(
+        "--tx-ports",
+        default=(0,),
+        type=lambda x: tuple(int(p) for p in x.split(",")),
+        help="transmit ports",
+        metavar="P",
+    )
+    g.add_argument(
+        "--rx-ports",
+        default=(1,),
+        type=lambda x: tuple(int(p) for p in x.split(",")),
+        help="receive ports",
+        metavar="P",
+    )
     g.add_argument("--host", default="127.0.0.1", type=str, help="TRex API server")
     g = run.add_argument_group("outputs")
     g.add_argument(
@@ -107,13 +119,34 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
     )
     g.add_argument("--name", default="", type=str, help="benchmark name")
 
-    graph = subparsers.add_parser("graph", help="graph results")
-    graph.add_argument(
+    plot = subparsers.add_parser("plot", help="plot results")
+    plot.add_argument(
         "--input-directory",
         default="output",
         type=str,
         help="input directory",
         metavar="DIR",
+    )
+    g = plot.add_argument_group("Performance limits")
+    g.add_argument(
+        "--max-latency",
+        default="0.001",
+        type=float,
+        help="maximum acceptable latency in seconds",
+        metavar="N",
+    )
+    g.add_argument(
+        "--max-drop-latency",
+        default=10,
+        type=int,
+        help="maximum acceptable packet drops (latency packets, absolute)",
+        metavar="N",
+    )
+    g.add_argument(
+        "--max-drop-bps",
+        default=2,
+        type=int,
+        help="maximum acceptable packet drops (non-latency packets, percent)",
     )
 
     return parser.parse_args(args)
@@ -178,11 +211,11 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
     c = api.STLClient(server=options.host)
     c.connect()
     logger.info(f"connected to {options.host}")
-    logger.debug(f"requesting ports {options.tx_port}, {options.rx_port}...")
-    c.reset(ports=[options.tx_port, options.rx_port])
-    c.add_streams(streams, ports=[options.tx_port])
+    logger.debug(f"requesting ports TX: {options.tx_port}, RX: {options.rx_port}...")
+    c.reset(ports=[*options.tx_ports, *options.rx_ports])
+    c.add_streams(streams, ports=[*options.tx_ports])
     logger.info("starting benchmark")
-    c.start(ports=[options.tx_port])
+    c.start(ports=[*options.tx_ports])
     try:
         # Progress
         progress = Progress(
@@ -224,7 +257,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
             if completed > 100:
                 progress.update(step_progress, visible=False)
                 break
-            raw_stats = c.get_stats(ports=[options.tx_port, options.rx_port])
+            raw_stats = c.get_stats(ports=[*options.tx_port, *options.rx_port])
             global_stats = raw_stats["global"]
             stats = Stats(
                 step=current_step,
@@ -236,6 +269,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                 tx_bps=global_stats["tx_bps"],
                 rx_bps=global_stats["rx_bps"],
                 latency=raw_stats["latency"][0]["latency"]["average"] / 1_000_000,
+                # NOTE: rx_drop_bps is 0 if drop rate < 10%
                 drops_bps=global_stats["rx_drop_bps"],
                 drops_pkts=raw_stats["latency"][0]["err_cntrs"]["dropped"],
             )
@@ -291,13 +325,8 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                 current_step = new_step
                 mult = steps[current_step]
                 logger.info("update multiplier to %s", mult)
-                c.update(ports=[options.tx_port], mult=mult)
-                c.clear_stats(
-                    ports=[options.tx_port, options.rx_port],
-                    clear_latency_stats=True,
-                    clear_global=False,
-                    clear_xstats=False,
-                )
+                c.update(ports=[*options.tx_port], mult=mult)
+                c.clear_stats()
                 progress.update(
                     total_progress,
                     description=f"{mult} / [cyan]{options.multiplier}",
@@ -305,7 +334,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
     finally:
         logger.info("stopping benchmark")
         c.connect()
-        c.reset(ports=[options.tx_port, options.rx_port])
+        c.reset(ports=[*options.tx_port, *options.rx_port])
 
     return (stats_history, raw_stats_history)
 
@@ -360,8 +389,8 @@ def do_run(options: argparse.Namespace) -> None:
             sys.exit(1)
 
 
-def do_graph(options: argparse.Namespace) -> None:
-    """Graph results."""
+def do_plot(options: argparse.Namespace) -> None:
+    """Plot results."""
     setup_logging(options)
     raise NotImplementedError
 
