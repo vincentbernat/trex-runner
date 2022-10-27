@@ -193,7 +193,7 @@ class Stats:
     tx_bps: int
     rx_pps: int
     rx_bps: int
-    drops_bps: int
+    drops_percent: int
     drops_pkts: int
     latency: float
     cpu_percent: float
@@ -211,7 +211,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
     c = api.STLClient(server=options.host)
     c.connect()
     logger.info(f"connected to {options.host}")
-    logger.debug(f"requesting ports TX: {options.tx_port}, RX: {options.rx_port}...")
+    logger.debug(f"requesting ports TX: {options.tx_ports}, RX: {options.rx_ports}...")
     c.reset(ports=[*options.tx_ports, *options.rx_ports])
     c.add_streams(streams, ports=[*options.tx_ports])
     logger.info("starting benchmark")
@@ -270,7 +270,11 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                 rx_bps=global_stats["rx_bps"],
                 latency=raw_stats["latency"][0]["latency"]["average"] / 1_000_000,
                 # NOTE: rx_drop_bps is 0 if drop rate < 10%
-                drops_bps=global_stats["rx_drop_bps"],
+                drops_percent=(
+                    raw_stats["total"]["opackets"] - raw_stats["total"]["ipackets"]
+                )
+                * 100
+                / raw_stats["total"]["opackets"],
                 drops_pkts=raw_stats["latency"][0]["err_cntrs"]["dropped"],
             )
             if current_step >= 0:
@@ -294,7 +298,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                     "[green]{latency:<16}"
                     "\n"
                     "[magenta bold]Drops[/]:    "
-                    "[green]{drops_bps:<16} "
+                    "[green]{drops_percent:<16} "
                     "[green]{drops_pkts:<16} "
                     "{drops_history}"
                 ).format(
@@ -305,7 +309,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                     rx_pps=humanize.metric(stats.rx_pps, "[/]pps"),
                     rx_bps=humanize.metric(stats.rx_bps, "[/]bps"),
                     latency=humanize.metric(stats.latency, "[/]s"),
-                    drops_bps=humanize.metric(stats.drops_bps, "[/]bps"),
+                    drops_percent=f"{stats.drops_percent}[/]%",
                     drops_pkts=humanize.metric(stats.drops_pkts, "[/]pkts"),
                     drops_history="".join(
                         (
@@ -325,7 +329,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                 current_step = new_step
                 mult = steps[current_step]
                 logger.info("update multiplier to %s", mult)
-                c.update(ports=[*options.tx_port], mult=mult)
+                c.update(ports=[*options.tx_ports], mult=mult)
                 c.clear_stats()
                 progress.update(
                     total_progress,
@@ -334,7 +338,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
     finally:
         logger.info("stopping benchmark")
         c.connect()
-        c.reset(ports=[*options.tx_port, *options.rx_port])
+        c.reset(ports=[*options.tx_ports, *options.rx_ports])
 
     return (stats_history, raw_stats_history)
 
