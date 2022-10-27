@@ -26,6 +26,7 @@ import humanize
 import dataclasses
 import tempfile
 import json
+import csv
 from typing import List, Tuple, Any, Dict
 
 import rich
@@ -47,6 +48,34 @@ class CustomFormatter(
     argparse.RawDescriptionHelpFormatter, argparse.ArgumentDefaultsHelpFormatter
 ):
     pass
+
+
+def decode_ports(ports_str) -> Tuple[int, ...]:
+    """Decode list of ports."""
+    return tuple(int(p) for p in ports_str.split(","))
+
+
+def decode_tunables(tunable_str) -> Dict[str, Any]:
+    """Decode list of tunables."""
+    tunables = {}
+    tokens = next(csv.reader([tunable_str]))
+    for token in tokens:
+        mo = re.search("(\S+)=(.+)", token)
+        if not mo:
+            raise argparse.ArgumentTypeError(
+                "bad syntax for tunables: {0}".format(token)
+            )
+        key = mo.group(1)
+        val = mo.group(2)
+        if val.startswith("0x"):
+            val = int(val, 16)
+        else:
+            try:
+                val = float(val) if "." in val else int(val)
+            except ValueError:
+                pass
+        tunables[key] = val
+    return tunables
 
 
 def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
@@ -91,19 +120,26 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
         help="resolution of collected statistics in seconds",
         metavar="N",
     )
+    g.add_argument(
+        "--tunables",
+        type=decode_tunables,
+        default={},
+        help="tunables for profile",
+        metavar="K=V,...",
+    )
     g.add_argument("profile", type=str, help="path to profile to execute")
     g = run.add_argument_group("TRex settings")
     g.add_argument(
         "--tx-ports",
         default=(0,),
-        type=lambda x: tuple(int(p) for p in x.split(",")),
+        type=decode_ports,
         help="transmit ports",
         metavar="P",
     )
     g.add_argument(
         "--rx-ports",
         default=(1,),
-        type=lambda x: tuple(int(p) for p in x.split(",")),
+        type=decode_ports,
         help="receive ports",
         metavar="P",
     )
@@ -239,7 +275,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
 
     Returns both selected stats and raw stats."""
     logger.debug(f"loading profile {options.profile}...")
-    profile = api.STLProfile.load(options.profile)
+    profile = api.STLProfile.load(options.profile, tunables=options.tunables)
     streams = profile.get_streams()
     logger.debug(f"connecting to {options.host}...")
     c = api.STLClient(server=options.host)
