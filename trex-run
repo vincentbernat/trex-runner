@@ -7,7 +7,7 @@ The (stateless) profile to run should be provided as first argument
 increasing the scaling gradually until a user-defined limit. This
 method exposes the maximum performance of the DUT while respecting
 some expectations (latency, packet loss, etc). Statistics are
-collected continuously and exported to a CSV file upon completion.
+collected continuously and exported to a JSON file upon completion.
 
 With the ``--name`` flag, you can provide a name to your benchmark.
 All generated files will include this name. Outputs of various
@@ -24,10 +24,9 @@ import logging
 import re
 import humanize
 import dataclasses
-import csv
 import tempfile
 import json
-from typing import List, Tuple, Any
+from typing import List, Tuple, Any, Dict
 
 import rich
 import rich.traceback
@@ -59,7 +58,7 @@ def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
         "--debug", "-d", action="store_true", default=False, help="enable debugging"
     )
 
-    subparsers = parser.add_subparsers(title="commands", dest="command")
+    subparsers = parser.add_subparsers(title="commands", dest="command", required=True)
 
     run = subparsers.add_parser("run", help="execute STL benchmark")
     g = run.add_argument_group("benchmark settings")
@@ -195,9 +194,44 @@ class Stats:
     rx_bps: int
     drops_percent: int
     drops_pkts: int
-    latency: float
+    latency_average: int
+    latency_min: int
+    latency_max: int
+    latency_histogram: Tuple[Tuple[int, int], ...]
     cpu_percent: float
     bw_per_core: int
+
+    @classmethod
+    def from_raw(
+        cls, raw_stats: Dict[str, Any], current_step: int, mult: str
+    ) -> "Stats":
+        global_stats = raw_stats["global"]
+        return cls(
+            step=current_step,
+            mult=mult,
+            cpu_percent=raw_stats["global"]["cpu_util"],
+            bw_per_core=int(global_stats["bw_per_core"] * 1_000_000_000),
+            tx_pps=global_stats["tx_pps"],
+            rx_pps=global_stats["rx_pps"],
+            tx_bps=global_stats["tx_bps"],
+            rx_bps=global_stats["rx_bps"],
+            latency_average=int(raw_stats["latency"][0]["latency"]["average"]),
+            latency_min=raw_stats["latency"][0]["latency"]["total_min"],
+            latency_max=raw_stats["latency"][0]["latency"]["total_max"],
+            latency_histogram=tuple(
+                (int(k), int(v))
+                for k, v in sorted(
+                    raw_stats["latency"][0]["latency"]["histogram"].items()
+                )
+            ),
+            # NOTE: rx_drop_bps is 0 if drop rate < 10%, compute it ourselves
+            drops_percent=max(
+                0, raw_stats["total"]["opackets"] - raw_stats["total"]["ipackets"]
+            )
+            * 100
+            / raw_stats["total"]["opackets"],
+            drops_pkts=raw_stats["latency"][0]["err_cntrs"]["dropped"],
+        )
 
 
 def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[Any]]:
@@ -237,7 +271,7 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
             raise ValueError("incorrect multiplier")
         total = int(mo.group("number"))
         steps = [
-            f"{step*total/options.steps:.2f}{mo.group('unit')}"
+            f"{step*total/options.steps:.3g}{mo.group('unit')}"
             for step in range(1, options.steps + 1)
         ]
         logger.debug("steps are %s", steps)
@@ -257,25 +291,11 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
             if completed > 100:
                 progress.update(step_progress, visible=False)
                 break
-            raw_stats = c.get_stats(ports=[*options.tx_port, *options.rx_port])
-            global_stats = raw_stats["global"]
-            stats = Stats(
-                step=current_step,
-                mult=steps[current_step] if current_step >= 0 else "",
-                cpu_percent=raw_stats["global"]["cpu_util"],
-                bw_per_core=int(global_stats["bw_per_core"] * 1_000_000_000),
-                tx_pps=global_stats["tx_pps"],
-                rx_pps=global_stats["rx_pps"],
-                tx_bps=global_stats["tx_bps"],
-                rx_bps=global_stats["rx_bps"],
-                latency=raw_stats["latency"][0]["latency"]["average"] / 1_000_000,
-                # NOTE: rx_drop_bps is 0 if drop rate < 10%
-                drops_percent=(
-                    raw_stats["total"]["opackets"] - raw_stats["total"]["ipackets"]
-                )
-                * 100
-                / raw_stats["total"]["opackets"],
-                drops_pkts=raw_stats["latency"][0]["err_cntrs"]["dropped"],
+            raw_stats = c.get_stats(ports=[*options.tx_ports, *options.rx_ports])
+            stats = Stats.from_raw(
+                raw_stats,
+                current_step,
+                steps[current_step] if current_step >= 0 else "",
             )
             if current_step >= 0:
                 stats_history.append(stats)
@@ -302,14 +322,14 @@ def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[An
                     "[green]{drops_pkts:<16} "
                     "{drops_history}"
                 ).format(
-                    cpu=f"{stats.cpu_percent:.1f}[/]%",
+                    cpu=f"{stats.cpu_percent:.2g}[/]%",
                     bw_per_core=humanize.metric(stats.bw_per_core, "[/]bps"),
                     tx_pps=humanize.metric(stats.tx_pps, "[/]pps"),
                     tx_bps=humanize.metric(stats.tx_bps, "[/]bps"),
                     rx_pps=humanize.metric(stats.rx_pps, "[/]pps"),
                     rx_bps=humanize.metric(stats.rx_bps, "[/]bps"),
-                    latency=humanize.metric(stats.latency, "[/]s"),
-                    drops_percent=f"{stats.drops_percent}[/]%",
+                    latency=humanize.metric(stats.latency_average / 1_000_000, "[/]s"),
+                    drops_percent=f"{stats.drops_percent:.2g}[/]%",
                     drops_pkts=humanize.metric(stats.drops_pkts, "[/]pkts"),
                     drops_history="".join(
                         (
@@ -353,30 +373,27 @@ def write_stats(
         prefix="bench-",
         delete=False,
         mode="w",
-    ) as csvfile:
-        # CSV
-        logger.debug("write statistics to CSV")
-        writer = csv.writer(csvfile.file)
-        writer.writerow([f.name for f in dataclasses.fields(Stats)])
-        for stat in stats:
-            writer.writerow(dataclasses.astuple(stat))
-        if options.name:
-            os.rename(
-                csvfile.name,
-                f"{os.path.join(options.output_directory, options.name)}.csv",
-            )
-        else:
-            os.rename(csvfile.name, f"{csvfile.name}.csv")
-
+    ) as jsonfile:
         # JSON
         logger.debug("write statistics to JSON")
+        json.dump([dataclasses.asdict(stat) for stat in stats], jsonfile)
+        if options.name:
+            os.rename(
+                jsonfile.name,
+                f"{os.path.join(options.output_directory, options.name)}.json",
+            )
+        else:
+            os.rename(jsonfile.name, f"{jsonfile.name}.json")
+
+        # Raw JSON
+        logger.debug("write raw statistics to JSON")
         jsonfilename = (
-            f"{os.path.join(options.output_directory, options.name)}.json"
+            f"{os.path.join(options.output_directory, options.name)}.raw.json"
             if options.name
-            else f"{csvfile.name}.json"
+            else f"{jsonfile.name}.json"
         )
-        with open(jsonfilename, "w") as jsonfile:
-            json.dump(raw_stats, jsonfile)
+        with open(jsonfilename, "w") as rawjsonfile:
+            json.dump(raw_stats, rawjsonfile)
 
 
 def do_run(options: argparse.Namespace) -> None:
