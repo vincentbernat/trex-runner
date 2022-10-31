@@ -27,6 +27,7 @@ import dataclasses
 import tempfile
 import json
 import csv
+import gzip
 from typing import List, Tuple, Any, Dict
 
 import rich
@@ -410,27 +411,28 @@ def write_stats(
         dir=options.output_directory,
         prefix="bench-",
         delete=False,
-        mode="w",
+        mode="wb",
     ) as jsonfile:
         # JSON
         logger.debug("write statistics to JSON")
-        json.dump([dataclasses.asdict(stat) for stat in stats], jsonfile)
+        with gzip.open(jsonfile, "wt") as gzjsonfile:
+            json.dump([dataclasses.asdict(stat) for stat in stats], gzjsonfile)
         if options.name:
             os.rename(
                 jsonfile.name,
-                f"{os.path.join(options.output_directory, options.name)}.json",
+                f"{os.path.join(options.output_directory, options.name)}.json.gz",
             )
         else:
-            os.rename(jsonfile.name, f"{jsonfile.name}.json")
+            os.rename(jsonfile.name, f"{jsonfile.name}.json.gz")
 
         # Raw JSON
         logger.debug("write raw statistics to JSON")
         jsonfilename = (
-            f"{os.path.join(options.output_directory, options.name)}.raw.json"
+            f"{os.path.join(options.output_directory, options.name)}.raw.json.gz"
             if options.name
             else f"{jsonfile.name}.json"
         )
-        with open(jsonfilename, "w") as rawjsonfile:
+        with gzip.open(jsonfilename, "wt") as rawjsonfile:
             json.dump(raw_stats, rawjsonfile)
 
 
