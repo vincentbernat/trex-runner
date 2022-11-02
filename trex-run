@@ -22,7 +22,6 @@ import sys
 import time
 import logging
 import re
-import humanize
 import dataclasses
 import tempfile
 import json
@@ -30,9 +29,12 @@ import csv
 import gzip
 from typing import List, Tuple, Any, Dict
 
+import humanize
+
 import rich
 import rich.traceback
-from rich import console, measure
+import rich.console
+from rich import measure
 from rich.console import Console
 from rich.live import Live
 from rich.logging import RichHandler
@@ -62,11 +64,9 @@ def decode_tunables(tunable_str) -> Dict[str, Any]:
     tunables = {}
     tokens = next(csv.reader([tunable_str]))
     for token in tokens:
-        mo = re.search("(\S+)=(.+)", token)
+        mo = re.search(r"(\S+)=(.+)", token)
         if not mo:
-            raise argparse.ArgumentTypeError(
-                "bad syntax for tunables: {0}".format(token)
-            )
+            raise argparse.ArgumentTypeError(f"bad syntax for tunables: {token}")
         key = mo.group(1)
         val = mo.group(2)
         if val.startswith("0x"):
@@ -80,8 +80,10 @@ def decode_tunables(tunable_str) -> Dict[str, Any]:
     return tunables
 
 
-def parse_args(args: List[str] = sys.argv[1:]) -> argparse.Namespace:
+def parse_args(args: List[str] | None = None) -> argparse.Namespace:
     """Parse arguments."""
+    if args is None:
+        args = sys.argv[1:]
     parser = argparse.ArgumentParser(
         description=sys.modules[__name__].__doc__, formatter_class=CustomFormatter
     )
@@ -204,21 +206,20 @@ def setup_logging(options: argparse.Namespace, console: Console | None = None) -
 class Group:
     """Group of renderables. Similar to builtin group, but we can alter the group."""
 
-    def __init__(self, *renderables: console.RenderableType, fit: bool = True) -> None:
+    def __init__(
+        self, *renderables: rich.console.RenderableType, fit: bool = True
+    ) -> None:
         self.renderables = list(renderables)
         self.fit = fit
 
     def __rich_measure__(
-        self, console: Console, options: console.ConsoleOptions
+        self, console: Console, options: rich.console.ConsoleOptions
     ) -> measure.Measurement:
         if self.fit:
             return measure.measure_renderables(console, options, self.renderables)
-        else:
-            return measure.Measurement(options.max_width, options.max_width)
+        return measure.Measurement(options.max_width, options.max_width)
 
-    def __rich_console__(
-        self, console: Console, options: console.ConsoleOptions
-    ) -> console.RenderResult:
+    def __rich_console__(self, _console, _options) -> rich.console.RenderResult:
         yield from self.renderables
 
 
@@ -243,6 +244,7 @@ class Stats:
     def from_raw(
         cls, raw_stats: Dict[str, Any], current_step: int, mult: str
     ) -> "Stats":
+        """Build statistics from TRex stats."""
         global_stats = raw_stats["global"]
         return cls(
             step=current_step,
@@ -272,7 +274,9 @@ class Stats:
         )
 
 
-def run(options: argparse.Namespace, group: Group) -> Tuple[List[Stats], List[Any]]:
+def run_benchmark(
+    options: argparse.Namespace, group: Group
+) -> Tuple[List[Stats], List[Any]]:
     """Run benchmark.
 
     Returns both selected stats and raw stats."""
@@ -444,7 +448,7 @@ def do_run(options: argparse.Namespace) -> None:
 
         # Parse options and execute bench
         try:
-            stats, raw_stats = run(options, group)
+            stats, raw_stats = run_benchmark(options, group)
             write_stats(options, stats, raw_stats)
         except KeyboardInterrupt:
             sys.exit(1)
@@ -456,9 +460,13 @@ def do_plot(options: argparse.Namespace) -> None:
     raise NotImplementedError
 
 
-if __name__ == "__main__":
-    rich.traceback.install(show_locals=True)
+def main() -> None:
+    """Main function"""
     options = parse_args()
-
     cmd = "do_{}".format(options.command.replace("-", "_"))
     globals()[cmd](options)
+
+
+if __name__ == "__main__":
+    rich.traceback.install(show_locals=True)
+    main()
