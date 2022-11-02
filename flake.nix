@@ -16,12 +16,18 @@
             program = "${self.packages."${system}".trex-run}/bin/trex-run";
           };
           packages.trex-run = pkgs.stdenv.mkDerivation {
-            name = " tex-run ";
+            name = "tex-run";
             buildInputs = [
               (pkgs.python3.withPackages (ps: [
-                ps.ipython
+                # External libraries
                 ps.rich
                 ps.humanize
+                ps.matplotlib
+                # Development
+                ps.python-lsp-server
+                ps.ipython
+                ps.flake8
+                # TRex Python bindings
                 self.packages."${system}".trex-python
               ]))
             ];
@@ -68,8 +74,9 @@
           );
           devShells.default = pkgs.mkShell {
             name = "trex-run-dev";
-            buildInputs = self.packages."${system}".trex-run.buildInputs;
+            buildInputs = self.packages."${system}".trex-run.buildInputs ++ [
+              self.packages."${system}".trex-run
+            ];
           };
         });
 }
-
