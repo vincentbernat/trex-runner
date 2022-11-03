@@ -9,6 +9,12 @@
         let
           pkgs = nixpkgs.legacyPackages."${system}";
           l = pkgs.lib // builtins;
+          trexRunPythonRuntimeDeps = ps: [
+            ps.rich
+            ps.humanize
+            ps.matplotlib
+            self.packages."${system}".trex-python
+          ];
         in
         {
           apps.default = {
@@ -17,20 +23,7 @@
           };
           packages.trex-run = pkgs.stdenv.mkDerivation {
             name = "tex-run";
-            buildInputs = [
-              (pkgs.python3.withPackages (ps: [
-                # External libraries
-                ps.rich
-                ps.humanize
-                ps.matplotlib
-                # Development
-                ps.python-lsp-server
-                ps.ipython
-                ps.flake8
-                # TRex Python bindings
-                self.packages."${system}".trex-python
-              ]))
-            ];
+            buildInputs = [(pkgs.python3.withPackages trexRunPythonRuntimeDeps)];
             unpackPhase = "true";
             installPhase = ''
               install -Dm755 ${./trex-run} $out/bin/trex-run
@@ -74,7 +67,13 @@
           );
           devShells.default = pkgs.mkShell {
             name = "trex-run-dev";
-            buildInputs = self.packages."${system}".trex-run.buildInputs ++ [
+            buildInputs = [
+              (pkgs.python3.withPackages (ps:
+                (trexRunPythonRuntimeDeps ps) ++ [
+                  ps.python-lsp-server
+                  ps.ipython
+                  ps.flake8
+                ]))
               self.packages."${system}".trex-run
             ];
           };
