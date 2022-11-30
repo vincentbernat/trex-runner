@@ -365,14 +365,14 @@ def run_benchmark(
                     "[green]{drops_pkts:<16} "
                     "{drops_history}"
                 ).format(
-                    cpu=f"{stats.cpu_percent:.2g}[/]%",
+                    cpu=f"{stats.cpu_percent:.3g}[/]%",
                     bw_per_core=humanize.metric(stats.bw_per_core, "[/]bps"),
                     tx_pps=humanize.metric(stats.tx_pps, "[/]pps"),
                     tx_bps=humanize.metric(stats.tx_bps, "[/]bps"),
                     rx_pps=humanize.metric(stats.rx_pps, "[/]pps"),
                     rx_bps=humanize.metric(stats.rx_bps, "[/]bps"),
                     latency=humanize.metric(stats.latency_average / 1_000_000, "[/]s"),
-                    drops_percent=f"{stats.drops_percent:.2g}[/]%",
+                    drops_percent=f"{stats.drops_percent:.3g}[/]%",
                     drops_pkts=humanize.metric(stats.drops_pkts, "[/]pkts"),
                     drops_history="".join(
                         (
