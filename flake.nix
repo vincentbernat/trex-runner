@@ -23,7 +23,7 @@
           };
           packages.trex-run = pkgs.stdenv.mkDerivation {
             name = "tex-run";
-            buildInputs = [(pkgs.python3.withPackages trexRunPythonRuntimeDeps)];
+            buildInputs = [ (pkgs.python3.withPackages trexRunPythonRuntimeDeps) ];
             unpackPhase = "true";
             installPhase = ''
               install -Dm755 ${./trex-run} $out/bin/trex-run
@@ -31,12 +31,12 @@
           };
           packages.trex-python = pkgs.python3Packages.buildPythonPackage (
             let
-              version = "3.00";
+              version = "3.02";
               src = pkgs.fetchFromGitHub {
                 owner = "cisco-system-traffic-generator";
                 repo = "trex-core";
                 rev = "v${version}";
-                sha256 = "sha256-o+s+wx3tacCrWYDTUU1bYGBOxUbN0zb4ETPlrBGSI4U=";
+                sha256 = "sha256-rnu36ctpjfz/EJdEXyBj4hH33l1k6xB6ZDiqhcS4uBw=";
               };
               # This is ugly!
               external_libs = pkgs.stdenvNoCC.mkDerivation {
@@ -73,6 +73,7 @@
                   ps.python-lsp-server
                   ps.ipython
                   ps.flake8
+                  ps.mypy
                 ]))
               self.packages."${system}".trex-run
             ];
