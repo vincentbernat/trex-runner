@@ -281,15 +281,20 @@ def run_benchmark(
 
     Returns both selected stats and raw stats."""
     logger.debug(f"loading profile {options.profile}...")
-    profile = api.STLProfile.load(options.profile, tunables=options.tunables)
-    streams = profile.get_streams()
+    streams = {}
+    for port in options.tx_ports:
+        profile = api.STLProfile.load(
+            options.profile, port_id=port, tunables=options.tunables
+        )
+        streams[port] = profile.get_streams()
     logger.debug(f"connecting to {options.host}...")
     c = api.STLClient(server=options.host)
     c.connect()
     logger.info(f"connected to {options.host}")
     logger.debug(f"requesting ports TX: {options.tx_ports}, RX: {options.rx_ports}...")
     c.reset(ports=[*options.tx_ports, *options.rx_ports])
-    c.add_streams(streams, ports=[*options.tx_ports])
+    for port in streams:
+        c.add_streams(streams[port], ports=[port])
     logger.info("starting benchmark")
     c.start(ports=[*options.tx_ports])
     try:
