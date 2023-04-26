@@ -292,11 +292,10 @@ def run_benchmark(
     c.connect()
     logger.info(f"connected to {options.host}")
     logger.debug(f"requesting ports TX: {options.tx_ports}, RX: {options.rx_ports}...")
-    c.reset(ports=[*options.tx_ports, *options.rx_ports])
+    c.reset(ports=list(set([*options.tx_ports, *options.rx_ports])))
     for port in streams:
         c.add_streams(streams[port], ports=[port])
     logger.info("starting benchmark")
-    c.start(ports=[*options.tx_ports])
     try:
         # Progress
         progress = Progress(
@@ -329,6 +328,7 @@ def run_benchmark(
         start = time.monotonic()
         stats_history = []
         raw_stats_history = []
+        c.start(ports=[*options.tx_ports], mult=steps[0])
         while True:
             time.sleep(options.resolution)
             delta = time.monotonic() - start
@@ -339,7 +339,9 @@ def run_benchmark(
             if completed > 100:
                 progress.update(step_progress, visible=False)
                 break
-            raw_stats = c.get_stats(ports=[*options.tx_ports, *options.rx_ports])
+            raw_stats = c.get_stats(
+                ports=list(set([*options.tx_ports, *options.rx_ports]))
+            )
             stats = Stats.from_raw(
                 raw_stats,
                 current_step,
@@ -406,7 +408,7 @@ def run_benchmark(
     finally:
         logger.info("stopping benchmark")
         c.connect()
-        c.reset(ports=[*options.tx_ports, *options.rx_ports])
+        c.reset(ports=list(set([*options.tx_ports, *options.rx_ports])))
 
     return (stats_history, raw_stats_history)
 
