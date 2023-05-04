@@ -61,29 +61,39 @@ class STLIPsec:
         # Construct the base packet for the profile
         vm = api.STLVM()
         vm.var(
-            name="cmg",
+            name="cmg_ip",
             min_value=self.ip_range["cmg"]["start"],
             max_value=self.ip_range["cmg"]["end"],
             size=4,
             op="inc",
         )
         vm.var(
-            name="clients",
+            name="clients_ip",
             min_value=self.ip_range["clients"]["start"],
             max_value=self.ip_range["clients"]["end"],
             size=4,
             op="inc",
         )
+        vm.var(
+            name="clients_mac",
+            min_value=1,
+            max_value=10,
+            size=1,
+            op="inc",
+        )
         if source == "clients":
-            vm.write(fv_name="clients", pkt_offset="IP.src")
-            vm.write(fv_name="cmg", pkt_offset="IP.dst")
+            vm.write(fv_name="clients_mac", pkt_offset=11)
+            vm.write(fv_name="clients_ip", pkt_offset="IP.src")
+            vm.write(fv_name="cmg_ip", pkt_offset="IP.dst")
         else:
-            vm.write(fv_name="clients", pkt_offset="IP.dst")
-            vm.write(fv_name="cmg", pkt_offset="IP.src")
+            vm.write(fv_name="clients_ip", pkt_offset="IP.dst")
+            vm.write(fv_name="cmg_ip", pkt_offset="IP.src")
         vm.fix_chksum()
 
         base_pkt = (
-            Ether(dst=self.macs[source])
+            Ether(
+                dst=self.macs[source],
+            )
             / Dot1Q(vlan=self.vlans[source][port_id])
             / IP()
             / UDP(sport=6000 if source == "clients" else 6001, dport=7000 + port_id)
