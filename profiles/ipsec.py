@@ -74,15 +74,7 @@ class STLIPsec:
             size=4,
             op="inc",
         )
-        vm.var(
-            name="clients_mac",
-            min_value=1,
-            max_value=10,
-            size=1,
-            op="inc",
-        )
         if source == "clients":
-            vm.write(fv_name="clients_mac", pkt_offset=11)
             vm.write(fv_name="clients_ip", pkt_offset="IP.src")
             vm.write(fv_name="cmg_ip", pkt_offset="IP.dst")
         else:
