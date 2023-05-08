@@ -171,6 +171,9 @@ def parse_args(args: List[str] | None = None) -> argparse.Namespace:
         choices=["bps", "pps"],
         help="unit to use for performance",
     )
+    plot.add_argument(
+        "--format", default="svg", choices=["svg", "png", "pdf"], help="output format"
+    )
     g = plot.add_argument_group("Performance limits")
     g.add_argument(
         "--max-latency",
@@ -644,7 +647,9 @@ def do_plot(options: argparse.Namespace) -> None:
     ax1.yaxis.set_label_coords(-0.055, 0.5)
     ax2.set_yscale("log")
     ax3.set_ylim(ymin=0)
-    plt.savefig(os.path.join(options.input_directory, "result.svg"), transparent=True)
+    plt.savefig(
+        os.path.join(options.input_directory, f"result.{options.format}"),
+    )
 
 
 def main() -> None:
