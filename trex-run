@@ -512,8 +512,9 @@ def do_plot(options: argparse.Namespace) -> None:
 
     fig = plt.figure(figsize=(14, 10))
     ax1 = fig.add_axes([0.1, 0.39, 0.84, 0.55])
-    ax2 = fig.add_axes([0.1, 0.24, 0.84, 0.15], sharex=ax1)
-    ax3 = fig.add_axes([0.1, 0.09, 0.84, 0.15], sharex=ax1)
+    ax2 = fig.add_axes([0.1, 0.29, 0.84, 0.10], sharex=ax1)
+    ax3 = fig.add_axes([0.1, 0.19, 0.84, 0.10], sharex=ax1)
+    ax4 = fig.add_axes([0.1, 0.09, 0.84, 0.10], sharex=ax1)
     if options.title:
         fig.suptitle(options.title)
     xmax = max((len(data[name]) for name in data))
@@ -547,7 +548,7 @@ def do_plot(options: argparse.Namespace) -> None:
         )
     ax1.grid(True, which="both", linestyle="dotted")
     ax1.set_ylim(ymin=0)
-    ax1.set_ylabel(f"RX {options.unit}", fontsize=9)
+    ax1.set_ylabel(f"RX ({options.unit})", fontsize=9)
     ax1.yaxis.set_major_formatter(EngFormatter(unit=""))
     for label in ax1.get_xticklabels():
         label.set_visible(False)
@@ -584,6 +585,7 @@ def do_plot(options: argparse.Namespace) -> None:
     display.sort(key=lambda x: -x[2])
     count = 0
     for index, name, j in display:
+        values = data[name]
         x, y = j, smooth([v[dim] for v in values])[j]
         ax1.plot([x], [y], "o", color=color(index))
         ax1.annotate(
@@ -594,10 +596,11 @@ def do_plot(options: argparse.Namespace) -> None:
                         values[j]["latency_average"] * 1e-6
                     ),
                     f"Loss: {values[j]['drops_percent']:.2f}%",
+                    f"Drops: {values[j]['drops_pkts']} pkts",
                 ]
             ),
             xy=(x, y),
-            xytext=(0.02, 0.9 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.092)),
+            xytext=(0.02, 0.88 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.12)),
             textcoords="axes fraction",
             arrowprops=dict(
                 arrowstyle="-", connectionstyle="angle,angleA=0,angleB=85,rad=5"
@@ -608,51 +611,39 @@ def do_plot(options: argparse.Namespace) -> None:
         )
         count = count + 1
 
-    # Second plot: latency
-    ax2.plot(
-        [0, xmax],
-        [max_latency, max_latency],
-        "--",
-        color="red",
-        linewidth=1.7,
-    )
-    index = 0
-    for name, values in data.items():
-        index += 1
-        ax2.plot(
-            range(len(values)),
-            [v["latency_average"] for v in values],
-            "-",
-            color=color(index),
+    # Other plots:
+    for axis, dimension, label, max_value in (
+        (ax2, "latency_average", "Latency (µsec)", max_latency),
+        (ax3, "drops_percent", "Loss (%)", options.max_drop_rx),
+        (ax4, "drops_pkts", "Drops (pkts)", options.max_drop_latency),
+    ):
+        axis.plot(
+            [0, xmax],
+            [max_value, max_value],
+            "--",
+            color="red",
+            linewidth=1.2,
         )
-    ax2.grid(True, which="major", linestyle="dotted")
+        index = 0
+        for name, values in data.items():
+            index += 1
+            axis.plot(
+                range(len(values)),
+                [v[dimension] for v in values],
+                "-",
+                color=color(index),
+            )
+        axis.grid(True, which="major", linestyle="dotted")
+        axis.set_ylabel(label, fontsize=9)
+        for label in axis.get_xticklabels():
+            label.set_visible(False)
+        axis.get_yticklabels()[-1].set_visible(False)
+        axis.get_yticklabels()[0].set_visible(False)
+        axis.yaxis.set_label_coords(-0.055, 0.5)
+
+    ax1.yaxis.set_label_coords(-0.055, 0.5)
     ax2.set_yscale("log")
-    ax2.set_ylabel("Response time (µsec)", fontsize=9)
-    for label in ax2.get_xticklabels():
-        label.set_visible(False)
-    ax2.get_yticklabels()[-1].set_visible(False)
-
-    # Third plot: % drop
-    ax3.plot(
-        [0, xmax],
-        [options.max_drop_rx, options.max_drop_rx],
-        "--",
-        color="red",
-        linewidth=1.7,
-    )
-    index = 0
-    for name, values in data.items():
-        index += 1
-        ax3.plot(
-            range(len(values)),
-            [v["drops_percent"] for v in values],
-            "-",
-            color=color(index),
-        )
-    ax3.grid(True, which="major", linestyle="dotted")
-    ax3.set_ylabel("Drops (%)", fontsize=9)
-    ax3.get_yticklabels()[-1].set_visible(False)
-
+    ax3.set_ylim(ymin=0)
     plt.savefig(os.path.join(options.input_directory, "result.svg"), transparent=True)
 
 

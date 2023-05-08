@@ -15,6 +15,9 @@ class STLIPsec:
     # from ...
     ip_range = {
         "cmg": {"start": "77.77.77.1", "end": "77.77.77.1"},
+        # 1000 clients: 7.0.3.232
+        # 5000 clients: 7.0.19.136
+        # 10000 clients: 7.0.39.16
         "clients": {"start": "7.0.0.1", "end": "7.0.39.16"},
     }
     macs = {
