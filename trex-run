@@ -27,6 +27,7 @@ import tempfile
 import json
 import csv
 import gzip
+import math
 from typing import List, Tuple, Any, Dict
 
 import humanize
@@ -42,8 +43,6 @@ from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn
 from rich.pretty import Pretty
 from rich.text import Text
 from rich.rule import Rule
-
-from trex.stl import api
 
 logger = logging.getLogger(os.path.splitext(os.path.basename(sys.argv[0]))[0])
 
@@ -166,6 +165,12 @@ def parse_args(args: List[str] | None = None) -> argparse.Namespace:
         help="input directory",
         metavar="DIR",
     )
+    plot.add_argument(
+        "--unit",
+        default="bps",
+        choices=["bps", "pps"],
+        help="unit to use for performance",
+    )
     g = plot.add_argument_group("Performance limits")
     g.add_argument(
         "--max-latency",
@@ -182,11 +187,12 @@ def parse_args(args: List[str] | None = None) -> argparse.Namespace:
         metavar="N",
     )
     g.add_argument(
-        "--max-drop-bps",
+        "--max-drop-rx",
         default=2,
         type=int,
         help="maximum acceptable packet drops (non-latency packets, percent)",
     )
+    g.add_argument("--title", default="", type=str, help="plot title")
 
     return parser.parse_args(args)
 
@@ -280,6 +286,9 @@ def run_benchmark(
     """Run benchmark.
 
     Returns both selected stats and raw stats."""
+    # Import is slow, import it only when we run a benchmark.
+    from trex.stl import api
+
     logger.debug(f"loading profile {options.profile}...")
     streams = {}
     for port in options.tx_ports:
@@ -463,8 +472,186 @@ def do_run(options: argparse.Namespace) -> None:
 
 def do_plot(options: argparse.Namespace) -> None:
     """Plot results."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import EngFormatter
+    import numpy as np
+
+    matplotlib.use("Agg")
+
+    def smooth(x, win=4, centered=True):
+        """Smooth some dataset over a given window."""
+        if not centered:
+            win = win * 2
+        s = np.r_[x[win - 1 : 0 : -1], x, x[-1:-win:-1]]
+        if centered:
+            w = np.ones(win, "d")
+        else:
+            w = np.concatenate([[0.0] * (win // 2), [1.0] * (win // 2)])
+        y = np.convolve(w / w.sum(), s, mode="valid")
+        return y[(win - 1) // 2 : -(win - 1) // 2]
+
     setup_logging(options)
-    raise NotImplementedError
+    data = {}
+    with os.scandir(options.input_directory) as it:
+        # Get list of files, sorted by modification time
+        entries = sorted(
+            (
+                entry
+                for entry in it
+                if entry.name.endswith(".json.gz")
+                and not entry.name.endswith(".raw.json.gz")
+            ),
+            key=lambda entry: entry.stat().st_mtime,
+        )
+        for entry in entries:
+            name = entry.name.removesuffix(".json.gz")
+            logger.debug("load data for %s", name)
+            with gzip.open(entry.path) as f:
+                data[name] = json.load(f)
+
+    fig = plt.figure(figsize=(14, 10))
+    ax1 = fig.add_axes([0.1, 0.39, 0.84, 0.55])
+    ax2 = fig.add_axes([0.1, 0.24, 0.84, 0.15], sharex=ax1)
+    ax3 = fig.add_axes([0.1, 0.09, 0.84, 0.15], sharex=ax1)
+    if options.title:
+        fig.suptitle(options.title)
+    xmax = max((len(data[name]) for name in data))
+    color = plt.cm.tab10
+    max_latency = options.max_latency * 1e6
+    dim = f"rx_{options.unit}"
+
+    # First plit: bps over time
+    index = 0
+    for name, values in data.items():
+        index += 1
+        ax1.plot(
+            range(len(values)),
+            [v[dim] for v in values],
+            ":",
+            color=color(index),
+        )
+        ax1.plot(
+            range(len(values)),
+            smooth([v[dim] for v in values]),
+            "-",
+            color=color(index),
+            label=name,
+            linewidth=2,
+        )
+        ax1.legend(
+            loc="upper left",
+            fancybox=True,
+            prop=dict(size=10),
+            ncol=2,
+        )
+    ax1.grid(True, which="both", linestyle="dotted")
+    ax1.set_ylim(ymin=0)
+    ax1.set_ylabel(f"RX {options.unit}", fontsize=9)
+    ax1.yaxis.set_major_formatter(EngFormatter(unit=""))
+    for label in ax1.get_xticklabels():
+        label.set_visible(False)
+    ax1.get_yticklabels()[0].set_visible(False)
+
+    # Add callouts
+    display = []
+    index = 0
+    for name, values in data.items():
+        index += 1
+        latencies = [v["latency_average"] for v in values]
+        # Find maximum acceptable value
+        d = [
+            np.argmax(
+                (smooth(latencies, 8, False) > max_latency)
+                * (np.array(latencies) > max_latency)
+            )
+            - 1,
+            np.argmax(
+                np.array([v["drops_percent"] for v in values]) > options.max_drop_rx
+            )
+            - 1,
+            np.argmax(
+                np.array([v["drops_pkts"] for v in values]) > options.max_drop_latency
+            )
+            - 1,
+        ]
+        d = [j for j in d if j > 0]
+        if not d:
+            j = np.argmax(smooth([v[dim] for v in values]))
+        else:
+            j = np.min(d)
+        display.append((index, name, j))
+    display.sort(key=lambda x: -x[2])
+    count = 0
+    for index, name, j in display:
+        x, y = j, smooth([v[dim] for v in values])[j]
+        ax1.plot([x], [y], "o", color=color(index))
+        ax1.annotate(
+            "\n".join(
+                [
+                    EngFormatter(unit=options.unit)(y),
+                    EngFormatter(unit="s")(values[j]["latency_average"] * 1e-6),
+                    f"Loss: {values[j]['drops_percent']:.3f}%",
+                ]
+            ),
+            xy=(x, y),
+            xytext=(0.02, 0.9 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.092)),
+            textcoords="axes fraction",
+            arrowprops=dict(
+                arrowstyle="-", connectionstyle="angle,angleA=0,angleB=85,rad=5"
+            ),
+            horizontalalignment="left",
+            verticalalignment="bottom",
+            fontsize=8,
+        )
+        count = count + 1
+
+    # Second plot: latency
+    ax2.plot(
+        [0, xmax],
+        [max_latency, max_latency],
+        "--",
+        color="red",
+        linewidth=1.7,
+    )
+    index = 0
+    for name, values in data.items():
+        index += 1
+        ax2.plot(
+            range(len(values)),
+            [v["latency_average"] for v in values],
+            "-",
+            color=color(index),
+        )
+    ax2.grid(True, which="major", linestyle="dotted")
+    ax2.set_yscale("log")
+    ax2.set_ylabel("Response time (µsec)", fontsize=9)
+    for label in ax2.get_xticklabels():
+        label.set_visible(False)
+    ax2.get_yticklabels()[-1].set_visible(False)
+
+    # Third plot: % drop
+    ax3.plot(
+        [0, xmax],
+        [options.max_drop_rx, options.max_drop_rx],
+        "--",
+        color="red",
+        linewidth=1.7,
+    )
+    index = 0
+    for name, values in data.items():
+        index += 1
+        ax3.plot(
+            range(len(values)),
+            [v["drops_percent"] for v in values],
+            "-",
+            color=color(index),
+        )
+    ax3.grid(True, which="major", linestyle="dotted")
+    ax3.set_ylabel("Drops (%)", fontsize=9)
+    ax3.get_yticklabels()[-1].set_visible(False)
+
+    plt.savefig(os.path.join(options.input_directory, "result.svg"), transparent=True)
 
 
 def main() -> None:
