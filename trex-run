@@ -589,9 +589,11 @@ def do_plot(options: argparse.Namespace) -> None:
         ax1.annotate(
             "\n".join(
                 [
-                    EngFormatter(unit=options.unit)(y),
-                    EngFormatter(unit="s")(values[j]["latency_average"] * 1e-6),
-                    f"Loss: {values[j]['drops_percent']:.3f}%",
+                    EngFormatter(unit=options.unit, places=2)(y),
+                    EngFormatter(unit="s", places=2)(
+                        values[j]["latency_average"] * 1e-6
+                    ),
+                    f"Loss: {values[j]['drops_percent']:.2f}%",
                 ]
             ),
             xy=(x, y),
