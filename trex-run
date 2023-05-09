@@ -27,6 +27,8 @@ import tempfile
 import json
 import csv
 import gzip
+import functools
+import collections
 import math
 from typing import List, Tuple, Any, Dict
 
@@ -186,7 +188,7 @@ def parse_args(args: List[str] | None = None) -> argparse.Namespace:
         "--max-drop-latency",
         default=10,
         type=int,
-        help="maximum acceptable packet drops (latency packets, absolute)",
+        help="maximum acceptable packet drops (latency packets, percent",
         metavar="N",
     )
     g.add_argument(
@@ -240,12 +242,12 @@ class Stats:
     tx_bps: int
     rx_pps: int
     rx_bps: int
-    drops_percent: int
-    drops_pkts: int
+    drops_rx: float
+    drops_latency: float
     latency_average: int
     latency_min: int
     latency_max: int
-    latency_histogram: Tuple[Tuple[int, int], ...]
+    latency_histogram: dict[int, int]
     cpu_percent: float
     bw_per_core: int
 
@@ -254,7 +256,32 @@ class Stats:
         cls, raw_stats: Dict[str, Any], current_step: int, mult: str
     ) -> "Stats":
         """Build statistics from TRex stats."""
+
+        def merge_histogram(acc, n):
+            acc[n[0]] += n[1]
+            return acc
+
         global_stats = raw_stats["global"]
+        latency_stats = raw_stats["latency"]
+        latency_histogram: dict[int, int] = dict(
+            functools.reduce(
+                merge_histogram,
+                tuple(
+                    (int(k), int(v))
+                    for i in latency_stats
+                    if i != "global"
+                    for k, v in sorted(latency_stats[i]["latency"]["histogram"].items())
+                ),
+                collections.defaultdict(int),
+            )
+        )
+        latency_packets = sum(latency_histogram.values()) + sum(
+            [
+                latency_stats[i]["err_cntrs"]["dropped"]
+                for i in latency_stats
+                if i != "global"
+            ]
+        )
         return cls(
             step=current_step,
             mult=mult,
@@ -264,22 +291,44 @@ class Stats:
             rx_pps=global_stats["rx_pps"],
             tx_bps=global_stats["tx_bps"],
             rx_bps=global_stats["rx_bps"],
-            latency_average=int(raw_stats["latency"][0]["latency"]["average"]),
-            latency_min=raw_stats["latency"][0]["latency"]["total_min"],
-            latency_max=raw_stats["latency"][0]["latency"]["total_max"],
-            latency_histogram=tuple(
-                (int(k), int(v))
-                for k, v in sorted(
-                    raw_stats["latency"][0]["latency"]["histogram"].items()
-                )
+            latency_average=sum(
+                [
+                    latency_stats[i]["latency"]["average"]
+                    for i in latency_stats
+                    if i != "global"
+                ]
+            )
+            / (len(latency_stats) - 1),
+            latency_min=min(
+                [
+                    latency_stats[i]["latency"]["total_min"]
+                    for i in latency_stats
+                    if i != "global"
+                ]
             ),
+            latency_max=max(
+                [
+                    latency_stats[i]["latency"]["total_max"]
+                    for i in latency_stats
+                    if i != "global"
+                ]
+            ),
+            latency_histogram=latency_histogram,
             # NOTE: rx_drop_bps is 0 if drop rate < 10%, compute it ourselves
-            drops_percent=max(
+            drops_rx=max(
                 0, raw_stats["total"]["opackets"] - raw_stats["total"]["ipackets"]
             )
             * 100
             / raw_stats["total"]["opackets"],
-            drops_pkts=raw_stats["latency"][0]["err_cntrs"]["dropped"],
+            drops_latency=sum(
+                [
+                    latency_stats[i]["err_cntrs"]["dropped"]
+                    for i in latency_stats
+                    if i != "global"
+                ]
+            )
+            * 100
+            / latency_packets,
         )
 
 
@@ -380,8 +429,8 @@ def run_benchmark(
                     "[green]{latency:<16}"
                     "\n"
                     "[magenta bold]Drops[/]:    "
-                    "[green]{drops_percent:<16} "
-                    "[green]{drops_pkts:<16} "
+                    "RX: [green]{drops_rx:<12} "
+                    "Latency: [green]{drops_latency:<12} "
                     "{drops_history}"
                 ).format(
                     cpu=f"{stats.cpu_percent:.3g}[/]%",
@@ -391,12 +440,12 @@ def run_benchmark(
                     rx_pps=humanize.metric(stats.rx_pps, "[/]pps"),
                     rx_bps=humanize.metric(stats.rx_bps, "[/]bps"),
                     latency=humanize.metric(stats.latency_average / 1_000_000, "[/]s"),
-                    drops_percent=f"{stats.drops_percent:.3g}[/]%",
-                    drops_pkts=humanize.metric(stats.drops_pkts, "[/]pkts"),
+                    drops_rx=f"{stats.drops_rx:.3f}[/]%",
+                    drops_latency=f"{stats.drops_latency:.3f}[/]%",
                     drops_history="".join(
                         (
                             "[red]![/]"
-                            if stat2.drops_pkts > stat1.drops_pkts
+                            if stat2.drops_latency > stat1.drops_latency
                             else "[green].[/]"
                         )
                         for stat1, stat2 in zip(
