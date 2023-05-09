@@ -419,8 +419,11 @@ def run_benchmark(
                 )
     finally:
         logger.info("stopping benchmark")
-        c.connect()
-        c.reset(ports=list(set([*options.tx_ports, *options.rx_ports])))
+        try:
+            c.connect()
+            c.reset(ports=list(set([*options.tx_ports, *options.rx_ports])))
+        except api.TRexError:
+            pass
 
     return (stats_history, raw_stats_history)
 
