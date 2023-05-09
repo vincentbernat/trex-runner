@@ -30,7 +30,7 @@ import gzip
 import functools
 import collections
 import math
-from typing import List, Tuple, Any, Dict
+from typing import Any
 
 import humanize
 
@@ -55,12 +55,12 @@ class CustomFormatter(
     pass
 
 
-def decode_ports(ports_str) -> Tuple[int, ...]:
+def decode_ports(ports_str) -> tuple[int, ...]:
     """Decode list of ports."""
     return tuple(int(p) for p in ports_str.split(","))
 
 
-def decode_tunables(tunable_str) -> Dict[str, Any]:
+def decode_tunables(tunable_str) -> dict[str, Any]:
     """Decode list of tunables."""
     tunables = {}
     tokens = next(csv.reader([tunable_str]))
@@ -81,7 +81,7 @@ def decode_tunables(tunable_str) -> Dict[str, Any]:
     return tunables
 
 
-def parse_args(args: List[str] | None = None) -> argparse.Namespace:
+def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     """Parse arguments."""
     if args is None:
         args = sys.argv[1:]
@@ -254,7 +254,7 @@ class Stats:
 
     @classmethod
     def from_raw(
-        cls, raw_stats: Dict[str, Any], current_step: int, mult: str
+        cls, raw_stats: dict[str, Any], current_step: int, mult: str
     ) -> "Stats":
         """Build statistics from TRex stats."""
 
@@ -335,7 +335,7 @@ class Stats:
 
 def run_benchmark(
     options: argparse.Namespace, group: Group
-) -> Tuple[List[Stats], List[Any]]:
+) -> tuple[list[Stats], list[Any]]:
     """Run benchmark.
 
     Returns both selected stats and raw stats."""
@@ -479,7 +479,7 @@ def run_benchmark(
 
 
 def write_stats(
-    options: argparse.Namespace, stats: List[Stats], raw_stats: List[Any]
+    options: argparse.Namespace, stats: list[Stats], raw_stats: list[Any]
 ) -> None:
     """Write collected statistics to output file."""
     os.makedirs(options.output_directory, exist_ok=True)
@@ -611,7 +611,7 @@ def do_plot(options: argparse.Namespace) -> None:
     ax1.get_yticklabels()[0].set_visible(False)
 
     # Add callouts
-    display = []
+    callouts: list[tuple[int, str, int]] = []
     index = 0
     for name, values in data.items():
         index += 1
@@ -631,13 +631,13 @@ def do_plot(options: argparse.Namespace) -> None:
         ]
         d = [j for j in d if j > 0]
         if not d:
-            j = np.argmax(smooth([getattr(v, dim) for v in values]))
+            j = int(np.argmax(smooth([getattr(v, dim) for v in values])))
         else:
-            j = np.min(d)
-        display.append((index, name, j))
-    display.sort(key=lambda x: -x[2])
+            j = int(np.min(d))
+        callouts.append((index, name, j))
+    callouts.sort(key=lambda x: x[2])
     count = 0
-    for index, name, j in display:
+    for index, name, j in callouts:
         values = data[name]
         x, y = j, smooth([getattr(v, dim) for v in values])[j]
         ax1.plot([x], [y], "o", color=color(index))
