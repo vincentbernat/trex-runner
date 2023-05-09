@@ -660,5 +660,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    rich.traceback.install(show_locals=True)
+    rich.traceback.install()  # show_locals = True can be helpful but is verbose
     main()
