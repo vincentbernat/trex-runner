@@ -547,7 +547,7 @@ def do_plot(options: argparse.Namespace) -> None:
         return y[(win - 1) // 2 : -(win - 1) // 2]
 
     setup_logging(options)
-    data = {}
+    data: dict[str, list[Stats]] = {}
     with os.scandir(options.input_directory) as it:
         # Get list of files, sorted by modification time
         entries = sorted(
@@ -563,7 +563,7 @@ def do_plot(options: argparse.Namespace) -> None:
             name = entry.name.removesuffix(".json.gz")
             logger.debug("load data for %s", name)
             with gzip.open(entry.path) as f:
-                data[name] = json.load(f)
+                data[name] = [Stats(**e) for e in json.load(f)]
 
     fig = plt.figure(figsize=(14, 10))
     ax1 = fig.add_axes([0.1, 0.39, 0.84, 0.55])
@@ -583,13 +583,13 @@ def do_plot(options: argparse.Namespace) -> None:
         index += 1
         ax1.plot(
             range(len(values)),
-            [v[dim] for v in values],
+            [getattr(v, dim) for v in values],
             ":",
             color=color(index),
         )
         ax1.plot(
             range(len(values)),
-            smooth([v[dim] for v in values]),
+            smooth([getattr(v, dim) for v in values]),
             "-",
             color=color(index),
             label=name,
@@ -614,7 +614,7 @@ def do_plot(options: argparse.Namespace) -> None:
     index = 0
     for name, values in data.items():
         index += 1
-        latencies = [v["latency_average"] for v in values]
+        latencies = [v.latency_average for v in values]
         # Find maximum acceptable value
         d = [
             np.argmax(
@@ -622,18 +622,15 @@ def do_plot(options: argparse.Namespace) -> None:
                 * (np.array(latencies) > max_latency)
             )
             - 1,
+            np.argmax(np.array([v.drops_rx for v in values]) > options.max_drop_rx) - 1,
             np.argmax(
-                np.array([v["drops_percent"] for v in values]) > options.max_drop_rx
-            )
-            - 1,
-            np.argmax(
-                np.array([v["drops_pkts"] for v in values]) > options.max_drop_latency
+                np.array([v.drops_latency for v in values]) > options.max_drop_latency
             )
             - 1,
         ]
         d = [j for j in d if j > 0]
         if not d:
-            j = np.argmax(smooth([v[dim] for v in values]))
+            j = np.argmax(smooth([getattr(v, dim) for v in values]))
         else:
             j = np.min(d)
         display.append((index, name, j))
@@ -641,17 +638,15 @@ def do_plot(options: argparse.Namespace) -> None:
     count = 0
     for index, name, j in display:
         values = data[name]
-        x, y = j, smooth([v[dim] for v in values])[j]
+        x, y = j, smooth([getattr(v, dim) for v in values])[j]
         ax1.plot([x], [y], "o", color=color(index))
         ax1.annotate(
             "\n".join(
                 [
                     EngFormatter(unit=options.unit, places=2)(y),
-                    EngFormatter(unit="s", places=2)(
-                        values[j]["latency_average"] * 1e-6
-                    ),
-                    f"Loss: {values[j]['drops_percent']:.2f}%",
-                    f"Drops: {values[j]['drops_pkts']} pkts",
+                    EngFormatter(unit="s", places=2)(values[j].latency_average * 1e-6),
+                    f"RX loss: {values[j].drops_rx:.2f}%",
+                    f"Latency loss: {values[j].drops_latency:.2f}%",
                 ]
             ),
             xy=(x, y),
@@ -669,8 +664,8 @@ def do_plot(options: argparse.Namespace) -> None:
     # Other plots:
     for axis, dimension, label, max_value in (
         (ax2, "latency_average", "Latency (µsec)", max_latency),
-        (ax3, "drops_percent", "Loss (%)", options.max_drop_rx),
-        (ax4, "drops_pkts", "Drops (pkts)", options.max_drop_latency),
+        (ax3, "drops_rx", "RX loss (%)", options.max_drop_rx),
+        (ax4, "drops_latency", "Latency loss (%)", options.max_drop_latency),
     ):
         axis.plot(
             [0, xmax],
@@ -684,7 +679,7 @@ def do_plot(options: argparse.Namespace) -> None:
             index += 1
             axis.plot(
                 range(len(values)),
-                [v[dimension] for v in values],
+                [getattr(v, dimension) for v in values],
                 "-",
                 color=color(index),
             )
