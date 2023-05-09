@@ -104,7 +104,7 @@ class STLIPsec:
             for name, profile in self.profiles.items()
             for properties in profile
         ] + [
-            # Add one latency stream
+            # Add two latency streams (one for each direction)
             api.STLStream(
                 packet=api.STLPktBuilder(
                     pkt=Ether(dst=self.macs["cmg"])
@@ -117,8 +117,22 @@ class STLIPsec:
                     / ("x" * 100),
                 ),
                 mode=api.STLTXCont(pps=100),
-                flow_stats=api.STLFlowLatencyStats(port_id),
-            )
+                flow_stats=api.STLFlowLatencyStats(2 * port_id),
+            ),
+            api.STLStream(
+                packet=api.STLPktBuilder(
+                    pkt=Ether(dst=self.macs["clients"])
+                    / Dot1Q(vlan=self.vlans["clients"][port_id])
+                    / IP(
+                        src=self.ip_range["clients"]["start"],
+                        dst=self.ip_range["cmg"]["start"],
+                    )
+                    / UDP(sport=1025, dport=9)
+                    / ("x" * 100),
+                ),
+                mode=api.STLTXCont(pps=100),
+                flow_stats=api.STLFlowLatencyStats(2 * port_id + 1),
+            ),
         ]
 
 
