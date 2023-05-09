@@ -186,16 +186,17 @@ def parse_args(args: List[str] | None = None) -> argparse.Namespace:
     )
     g.add_argument(
         "--max-drop-latency",
-        default=10,
+        default=0.5,
         type=int,
-        help="maximum acceptable packet drops (latency packets, percent",
+        help="maximum acceptable packet drops (latency packets, percent)",
         metavar="N",
     )
     g.add_argument(
         "--max-drop-rx",
-        default=2,
+        default=5,
         type=int,
         help="maximum acceptable packet drops (non-latency packets, percent)",
+        metavar="N",
     )
     g.add_argument("--title", default="", type=str, help="plot title")
 
