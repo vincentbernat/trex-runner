@@ -320,7 +320,9 @@ class Stats:
                 0, raw_stats["total"]["opackets"] - raw_stats["total"]["ipackets"]
             )
             * 100
-            / raw_stats["total"]["opackets"],
+            / raw_stats["total"]["opackets"]
+            if raw_stats["total"]["opackets"] > 0
+            else 0,
             drops_latency=sum(
                 [
                     latency_stats[i]["err_cntrs"]["dropped"]
@@ -329,7 +331,9 @@ class Stats:
                 ]
             )
             * 100
-            / latency_packets,
+            / latency_packets
+            if latency_packets > 0
+            else 0,
         )
 
 
