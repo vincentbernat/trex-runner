@@ -78,7 +78,6 @@ class STLIPsec:
                 - (1 if cmg_count else 0)
             ),
         )
-        print(params)
         vm.var(name="cmg_ip", size=4, op="inc", **params)
         clients_count = self.ip_range["clients"].count // len(self.vlans["clients"])
         clients_offset = clients_count * port_id
@@ -93,7 +92,6 @@ class STLIPsec:
                 - (1 if clients_count else 0)
             ),
         )
-        print(params)
         vm.var(
             name="clients_ip",
             size=4,
