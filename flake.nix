@@ -17,11 +17,8 @@
             self.packages."${system}".trex-python
           ];
         in
+        rec
         {
-          apps.default = {
-            type = "app";
-            program = "${self.packages."${system}".trex-run}/bin/trex-run";
-          };
           packages.trex-run = pkgs.stdenv.mkDerivation {
             name = "tex-run";
             buildInputs = [ (pkgs.python3.withPackages trexRunPythonRuntimeDeps) ];
@@ -66,6 +63,10 @@
               '';
             }
           );
+          apps.default = {
+            type = "app";
+            program = "${packages.trex-run}/bin/trex-run";
+          };
           devShells.default = pkgs.mkShell {
             name = "trex-run-dev";
             buildInputs = [
@@ -76,7 +77,7 @@
                   ps.flake8
                   ps.mypy
                 ]))
-              self.packages."${system}".trex-run
+              packages.trex-run
             ];
           };
         });
