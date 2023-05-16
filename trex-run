@@ -655,7 +655,7 @@ def do_plot(options: argparse.Namespace) -> None:
                 ]
             ),
             xy=(x, y),
-            xytext=(0.02, 0.88 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.12)),
+            xytext=(0.02, 0.9 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.1)),
             textcoords="axes fraction",
             arrowprops=dict(
                 arrowstyle="-", connectionstyle="angle,angleA=0,angleB=85,rad=5"
