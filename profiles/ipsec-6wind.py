@@ -135,7 +135,7 @@ class STLIPsec:
                         dst=self.ip_range["clients"].start,
                     )
                     / UDP(sport=1025, dport=9)
-                    / ("x" * 100),
+                    / ("x" * 700),
                 ),
                 mode=api.STLTXCont(pps=100),
                 flow_stats=api.STLFlowLatencyStats(len(self.vlans["cmg"]) * port_id),
@@ -149,7 +149,7 @@ class STLIPsec:
                         dst=self.ip_range["cmg"].start,
                     )
                     / UDP(sport=1025, dport=9)
-                    / ("x" * 100),
+                    / ("x" * 700),
                 ),
                 mode=api.STLTXCont(pps=100),
                 flow_stats=api.STLFlowLatencyStats(
