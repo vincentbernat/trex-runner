@@ -1,4 +1,5 @@
 import dataclasses
+import netaddr
 from trex.stl import api
 from scapy.all import Ether, IP, UDP, Dot1Q
 
@@ -9,22 +10,25 @@ class StreamProperties:
     size: int  # L2 size
 
 
+@dataclasses.dataclass
+class IPRange:
+    start: str
+    count: int
+
+
 class STLIPsec:
     """Bidirectional IMIX profile to test IPsec gateways."""
 
     # from ...
-    ip_range = {
-        "cmg": {"start": "77.77.77.1", "end": "77.77.77.1"},
-        # 1000 clients: 7.0.3.232
-        # 5000 clients: 7.0.19.136
-        # 10000 clients: 7.0.39.16
-        "clients": {"start": "7.0.0.1", "end": "7.0.39.16"},
+    ip_range: dict[str, IPRange] = {
+        "cmg": IPRange(start="77.77.77.1", count=1),
+        "clients": IPRange(start="7.0.0.1", count=10000),
     }
-    macs = {
+    macs: dict[str, str] = {
         "cmg": "6c:fe:54:47:6c:b8",
         "clients": "00:0c:c3:00:11:01",
     }
-    vlans = {
+    vlans: dict[str, list[int]] = {
         "cmg": [607, 617],
         "clients": [608, 618],
     }
@@ -63,19 +67,38 @@ class STLIPsec:
     def create_stream(self, port_id, source: str, properties: StreamProperties):
         # Construct the base packet for the profile
         vm = api.STLVM()
-        vm.var(
-            name="cmg_ip",
-            min_value=self.ip_range["cmg"]["start"],
-            max_value=self.ip_range["cmg"]["end"],
-            size=4,
-            op="inc",
+        cmg_count = self.ip_range["cmg"].count // len(self.vlans["cmg"])
+        cmg_offset = cmg_count * port_id
+        params = dict(
+            min_value=str(netaddr.IPAddress(self.ip_range["cmg"].start) + cmg_offset),
+            max_value=str(
+                netaddr.IPAddress(self.ip_range["cmg"].start)
+                + cmg_offset
+                + cmg_count
+                - (1 if cmg_count else 0)
+            ),
         )
+        print(params)
+        vm.var(name="cmg_ip", size=4, op="inc", **params)
+        clients_count = self.ip_range["clients"].count // len(self.vlans["clients"])
+        clients_offset = clients_count * port_id
+        params = dict(
+            min_value=str(
+                netaddr.IPAddress(self.ip_range["clients"].start) + clients_offset
+            ),
+            max_value=str(
+                netaddr.IPAddress(self.ip_range["clients"].start)
+                + clients_offset
+                + clients_count
+                - (1 if clients_count else 0)
+            ),
+        )
+        print(params)
         vm.var(
             name="clients_ip",
-            min_value=self.ip_range["clients"]["start"],
-            max_value=self.ip_range["clients"]["end"],
             size=4,
             op="inc",
+            **params,
         )
         if source == "clients":
             vm.write(fv_name="clients_ip", pkt_offset="IP.src")
@@ -110,28 +133,30 @@ class STLIPsec:
                     pkt=Ether(dst=self.macs["cmg"])
                     / Dot1Q(vlan=self.vlans["cmg"][port_id])
                     / IP(
-                        src=self.ip_range["cmg"]["start"],
-                        dst=self.ip_range["clients"]["start"],
+                        src=self.ip_range["cmg"].start,
+                        dst=self.ip_range["clients"].start,
                     )
                     / UDP(sport=1025, dport=9)
                     / ("x" * 100),
                 ),
                 mode=api.STLTXCont(pps=100),
-                flow_stats=api.STLFlowLatencyStats(2 * port_id),
+                flow_stats=api.STLFlowLatencyStats(len(self.vlans["cmg"]) * port_id),
             ),
             api.STLStream(
                 packet=api.STLPktBuilder(
                     pkt=Ether(dst=self.macs["clients"])
                     / Dot1Q(vlan=self.vlans["clients"][port_id])
                     / IP(
-                        src=self.ip_range["clients"]["start"],
-                        dst=self.ip_range["cmg"]["start"],
+                        src=self.ip_range["clients"].start,
+                        dst=self.ip_range["cmg"].start,
                     )
                     / UDP(sport=1025, dport=9)
                     / ("x" * 100),
                 ),
                 mode=api.STLTXCont(pps=100),
-                flow_stats=api.STLFlowLatencyStats(2 * port_id + 1),
+                flow_stats=api.STLFlowLatencyStats(
+                    len(self.vlans["clients"]) * port_id + 1
+                ),
             ),
         ]
 

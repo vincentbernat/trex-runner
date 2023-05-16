@@ -13,6 +13,7 @@
             ps.rich
             ps.humanize
             ps.matplotlib
+            ps.netaddr
             self.packages."${system}".trex-python
           ];
         in
