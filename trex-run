@@ -644,6 +644,7 @@ def do_plot(options: argparse.Namespace) -> None:
     for index, name, j in callouts:
         values = data[name]
         x, y = j, smooth([getattr(v, dim) for v in values])[j]
+        xtext, ytext = 0.02, 0.9 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.1)
         ax1.plot([x], [y], "o", color=color(index))
         ax1.annotate(
             "\n".join(
@@ -655,10 +656,13 @@ def do_plot(options: argparse.Namespace) -> None:
                 ]
             ),
             xy=(x, y),
-            xytext=(0.02, 0.9 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.1)),
+            xytext=(xtext, ytext),
             textcoords="axes fraction",
             arrowprops=dict(
-                arrowstyle="-", connectionstyle="angle,angleA=0,angleB=85,rad=5"
+                arrowstyle="|-|,widthA=0.2,widthB=0",
+                color=color(index),
+                alpha=0.6,
+                connectionstyle="angle,angleA=0,angleB=90,rad=10",
             ),
             horizontalalignment="left",
             verticalalignment="bottom",
