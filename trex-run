@@ -582,7 +582,7 @@ def do_plot(options: argparse.Namespace) -> None:
     max_latency = options.max_latency * 1e6
     dim = f"rx_{options.unit}"
 
-    # First plit: bps over time
+    # First plot: bps over time
     index = 0
     for name, values in data.items():
         index += 1
@@ -600,19 +600,22 @@ def do_plot(options: argparse.Namespace) -> None:
             label=name,
             linewidth=2,
         )
-        ax1.legend(
-            loc="upper left",
-            fancybox=True,
-            prop=dict(size=10),
-            ncol=2,
-        )
     ax1.grid(True, which="both", linestyle="dotted")
     ax1.set_ylim(ymin=0)
     ax1.set_ylabel(f"RX ({options.unit})", fontsize=9)
+    ax1.yaxis.set_label_coords(-0.055, 0.5)
     ax1.yaxis.set_major_formatter(EngFormatter(unit=""))
     for label in ax1.get_xticklabels():
         label.set_visible(False)
     ax1.get_yticklabels()[0].set_visible(False)
+
+    # Add legend
+    legend = ax1.legend(
+        loc="upper left",
+        prop=dict(size=10),
+        ncol=2,
+    )
+    plt.draw()
 
     # Add callouts
     callouts: list[tuple[int, str, int]] = []
@@ -644,7 +647,7 @@ def do_plot(options: argparse.Namespace) -> None:
     for index, name, j in callouts:
         values = data[name]
         x, y = j, smooth([getattr(v, dim) for v in values])[j]
-        xtext, ytext = 0.02, 0.9 - (math.ceil(len(data) / 2.0) * 0.042 + count * 0.1)
+        xtext, ytext = 0, -count * 42 - 4
         ax1.plot([x], [y], "o", color=color(index))
         ax1.annotate(
             "\n".join(
@@ -657,7 +660,7 @@ def do_plot(options: argparse.Namespace) -> None:
             ),
             xy=(x, y),
             xytext=(xtext, ytext),
-            textcoords="axes fraction",
+            textcoords=matplotlib.text.OffsetFrom(legend, (0.0, 0.0)),
             arrowprops=dict(
                 arrowstyle="|-|,widthA=0.2,widthB=0",
                 color=color(index),
@@ -665,7 +668,7 @@ def do_plot(options: argparse.Namespace) -> None:
                 connectionstyle="angle,angleA=0,angleB=90,rad=10",
             ),
             horizontalalignment="left",
-            verticalalignment="bottom",
+            verticalalignment="top",
             fontsize=8,
         )
         count = count + 1
@@ -700,7 +703,6 @@ def do_plot(options: argparse.Namespace) -> None:
         axis.get_yticklabels()[0].set_visible(False)
         axis.yaxis.set_label_coords(-0.055, 0.5)
 
-    ax1.yaxis.set_label_coords(-0.055, 0.5)
     ax2.set_yscale("log")
     ax3.set_ylim(ymin=0)
     plt.savefig(
