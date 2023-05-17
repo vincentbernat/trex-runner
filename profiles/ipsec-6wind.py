@@ -22,7 +22,7 @@ class STLIPsec:
     # from ...
     ip_range: dict[str, IPRange] = {
         "cmg": IPRange(start="77.77.77.1", count=1),
-        "clients": IPRange(start="7.0.0.1", count=10000),
+        "clients": IPRange(start="7.0.0.1", count=5000),
     }
     macs: dict[str, str] = {
         "cmg": "6c:fe:54:47:6c:b8",
