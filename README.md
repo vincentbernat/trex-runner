@@ -10,3 +10,6 @@ supports stateless benchmarks. The main differences are:
   the latency and errors below a certain threshold
 
 [trex console]: https://trex-tgn.cisco.com/trex/doc/trex_console.html
+
+> [!NOTE]
+> This repository is lacking some documentation and more examples. This will be added later.
